@@ -1,0 +1,25 @@
+{
+  "name": "Tunika ERP",
+  "short_name": "Tunika ERP",
+  "description": "Tunika Group — Buyurtma, ombor, sotuv va moliya boshqaruvi",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f3f5f8",
+  "theme_color": "#012b60",
+  "icons": [
+    {
+      "src": "/pwa-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/pwa-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

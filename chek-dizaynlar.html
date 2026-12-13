@@ -1,0 +1,643 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tunika Group — Elektron Chek (5 xil dizayn)</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+      background: #f1f5f9;
+      color: #0f172a;
+      min-height: 100vh;
+      padding-bottom: 48px;
+    }
+
+    /* Top switcher */
+    .switcher {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: #0f172a;
+      color: #fff;
+      padding: 14px 16px;
+      box-shadow: 0 4px 16px rgba(15, 23, 42, 0.18);
+    }
+    .switcher-inner {
+      max-width: 960px;
+      margin: 0 auto;
+    }
+    .switcher h1 {
+      font-size: 16px;
+      font-weight: 700;
+      margin-bottom: 10px;
+      color: #f8fafc;
+    }
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .tab-btn {
+      border: 1px solid #334155;
+      background: #1e293b;
+      color: #e2e8f0;
+      padding: 8px 14px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .tab-btn:hover { background: #334155; }
+    .tab-btn.active {
+      background: #ea580c;
+      border-color: #ea580c;
+      color: #fff;
+    }
+
+    /* Stage */
+    .stage {
+      max-width: 460px;
+      margin: 24px auto 0;
+      padding: 0 14px;
+    }
+    .design-panel { display: none; }
+    .design-panel.active { display: block; }
+    .design-caption {
+      text-align: center;
+      font-size: 13px;
+      color: #475569;
+      margin-bottom: 14px;
+      font-weight: 600;
+    }
+
+    /* Shared helpers */
+    .btn-call {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      width: 100%;
+      padding: 15px 18px;
+      border-radius: 14px;
+      font-size: 17px;
+      font-weight: 700;
+      text-decoration: none;
+      border: none;
+      cursor: pointer;
+    }
+
+    /* ==================== DIZAYN 1: KATTA VA OQ ==================== */
+    .d1-card {
+      background: #ffffff;
+      border: 2px solid #0f172a;
+      border-radius: 22px;
+      overflow: hidden;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.08);
+    }
+    .d1-top {
+      background: #0f172a;
+      color: #ffffff;
+      padding: 22px 20px;
+      text-align: center;
+    }
+    .d1-top .brand { font-size: 24px; font-weight: 800; letter-spacing: 0.3px; }
+    .d1-top .sub { font-size: 15px; color: #cbd5e1; margin-top: 4px; }
+    .d1-status {
+      background: #fef3c7;
+      color: #92400e;
+      text-align: center;
+      padding: 14px 16px;
+      font-size: 18px;
+      font-weight: 800;
+      border-bottom: 2px solid #f59e0b;
+    }
+    .d1-body { padding: 20px; display: flex; flex-direction: column; gap: 16px; }
+    .d1-client {
+      background: #f8fafc;
+      border-radius: 14px;
+      padding: 14px 16px;
+      border: 1px solid #e2e8f0;
+    }
+    .d1-client .lbl { font-size: 13px; color: #64748b; }
+    .d1-client .val { font-size: 20px; font-weight: 800; margin-top: 2px; }
+    .d1-client .meta { font-size: 14px; color: #475569; margin-top: 4px; }
+    .d1-items { border-top: 2px dashed #cbd5e1; border-bottom: 2px dashed #cbd5e1; padding: 14px 0; }
+    .d1-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      padding: 8px 0;
+      gap: 12px;
+    }
+    .d1-item .name { font-size: 17px; font-weight: 700; }
+    .d1-item .qty { font-size: 14px; color: #475569; }
+    .d1-item .price { font-size: 17px; font-weight: 800; white-space: nowrap; }
+    .d1-sums { display: flex; flex-direction: column; gap: 10px; }
+    .d1-sum-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 12px 14px;
+      border-radius: 12px;
+      font-size: 17px;
+      font-weight: 700;
+    }
+    .d1-sum-total { background: #f1f5f9; color: #0f172a; font-size: 19px; }
+    .d1-sum-paid { background: #dcfce7; color: #166534; }
+    .d1-sum-debt { background: #ffedd5; color: #9a3412; font-size: 19px; }
+    .d1-call { background: #16a34a; color: #fff; }
+    .d1-print { background: #e2e8f0; color: #0f172a; margin-top: 8px; }
+
+    /* ==================== DIZAYN 2: QOG'OZ CHEK ==================== */
+    .d2-wrap {
+      filter: drop-shadow(0 12px 24px rgba(15, 23, 42, 0.12));
+    }
+    .d2-paper {
+      background: #fffdf7;
+      padding: 26px 22px 30px;
+      font-family: "Courier New", Courier, monospace;
+      color: #1c1917;
+      border-radius: 10px 10px 0 0;
+      position: relative;
+    }
+    .d2-zigzag {
+      height: 14px;
+      background:
+        linear-gradient(-45deg, transparent 7px, #fffdf7 7px) 0 0 / 14px 14px repeat-x,
+        linear-gradient(45deg, transparent 7px, #fffdf7 7px) 0 0 / 14px 14px repeat-x;
+    }
+    .d2-center { text-align: center; }
+    .d2-brand { font-size: 22px; font-weight: 900; letter-spacing: 1px; }
+    .d2-small { font-size: 13px; color: #57534e; margin-top: 4px; }
+    .d2-hr { border: none; border-top: 2px dashed #a8a29e; margin: 16px 0; }
+    .d2-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 15px;
+      margin: 7px 0;
+    }
+    .d2-row strong { font-weight: 900; }
+    .d2-total { font-size: 19px; font-weight: 900; margin: 10px 0; }
+    .d2-stamp {
+      margin: 16px auto 0;
+      display: inline-block;
+      border: 2px solid #15803d;
+      color: #15803d;
+      padding: 6px 14px;
+      border-radius: 8px;
+      font-weight: 900;
+      font-size: 14px;
+      letter-spacing: 1px;
+    }
+    .d2-actions { margin-top: 16px; display: flex; gap: 10px; }
+    .d2-actions a, .d2-actions button {
+      flex: 1;
+      padding: 13px;
+      border-radius: 12px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-size: 15px;
+      font-weight: 700;
+      text-align: center;
+      text-decoration: none;
+      border: none;
+      cursor: pointer;
+    }
+
+    /* ==================== DIZAYN 3: PAYME / BANK KVITANSIYASI ==================== */
+    .d3-card {
+      background: #ffffff;
+      border-radius: 26px;
+      padding: 26px 22px;
+      box-shadow: 0 14px 36px rgba(15, 23, 42, 0.09);
+    }
+    .d3-icon {
+      width: 68px;
+      height: 68px;
+      border-radius: 50%;
+      background: #dcfce7;
+      color: #16a34a;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 34px;
+      font-weight: 900;
+      margin: 0 auto 12px;
+    }
+    .d3-title { text-align: center; font-size: 15px; color: #64748b; font-weight: 600; }
+    .d3-amount {
+      text-align: center;
+      font-size: 32px;
+      font-weight: 800;
+      color: #0f172a;
+      margin: 6px 0 4px;
+    }
+    .d3-sub { text-align: center; font-size: 14px; color: #16a34a; font-weight: 700; }
+    .d3-list {
+      margin-top: 22px;
+      background: #f8fafc;
+      border-radius: 18px;
+      padding: 8px 16px;
+    }
+    .d3-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 12px 0;
+      border-bottom: 1px solid #e2e8f0;
+      font-size: 15px;
+      gap: 10px;
+    }
+    .d3-row:last-child { border-bottom: none; }
+    .d3-row span:first-child { color: #64748b; }
+    .d3-row span:last-child { font-weight: 700; text-align: right; }
+    .d3-debt-pill {
+      margin-top: 14px;
+      background: #fff7ed;
+      border: 1px solid #fed7aa;
+      border-radius: 16px;
+      padding: 14px 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 16px;
+      font-weight: 700;
+      color: #9a3412;
+    }
+    .d3-btns { margin-top: 18px; display: flex; flex-direction: column; gap: 10px; }
+
+    /* ==================== DIZAYN 4: RANGLI BLOKLAR (JUDA SODDA) ==================== */
+    .d4-stack { display: flex; flex-direction: column; gap: 12px; }
+    .d4-head {
+      background: linear-gradient(135deg, #1d4ed8, #1e3a8a);
+      color: #fff;
+      border-radius: 20px;
+      padding: 20px;
+    }
+    .d4-head .tag {
+      display: inline-block;
+      background: rgba(255,255,255,0.2);
+      padding: 4px 10px;
+      border-radius: 99px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .d4-head h2 { font-size: 24px; margin-top: 8px; }
+    .d4-head p { font-size: 15px; opacity: 0.9; margin-top: 4px; }
+    .d4-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .d4-box {
+      border-radius: 18px;
+      padding: 16px;
+      color: #fff;
+    }
+    .d4-box .lbl { font-size: 13px; opacity: 0.9; font-weight: 600; }
+    .d4-box .val { font-size: 20px; font-weight: 800; margin-top: 6px; }
+    .d4-green { background: #15803d; }
+    .d4-orange { background: #ea580c; }
+    .d4-white {
+      background: #fff;
+      border-radius: 18px;
+      padding: 16px 18px;
+      border: 1px solid #e2e8f0;
+    }
+    .d4-white h3 { font-size: 14px; color: #64748b; text-transform: uppercase; margin-bottom: 10px; }
+    .d4-item {
+      display: flex;
+      justify-content: space-between;
+      padding: 8px 0;
+      border-bottom: 1px solid #f1f5f9;
+      font-size: 16px;
+    }
+    .d4-item:last-child { border-bottom: none; }
+
+    /* ==================== DIZAYN 5: RASMIY NAKLADNOY ==================== */
+    .d5-card {
+      background: #fff;
+      border: 1px solid #cbd5e1;
+      border-radius: 16px;
+      overflow: hidden;
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
+    }
+    .d5-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      padding: 20px;
+      border-bottom: 3px solid #ea580c;
+      background: #fff7ed;
+      gap: 10px;
+    }
+    .d5-top h2 { font-size: 20px; font-weight: 800; color: #0f172a; }
+    .d5-top p { font-size: 13px; color: #475569; margin-top: 3px; }
+    .d5-badge {
+      background: #ea580c;
+      color: #fff;
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 800;
+      white-space: nowrap;
+    }
+    .d5-body { padding: 18px 20px; }
+    .d5-info {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-bottom: 16px;
+      font-size: 14px;
+    }
+    .d5-info .k { font-size: 12px; color: #64748b; }
+    .d5-info .v { font-weight: 700; margin-top: 2px; }
+    .d5-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 14px;
+      margin-bottom: 16px;
+    }
+    .d5-table th {
+      background: #f1f5f9;
+      text-align: left;
+      padding: 10px 8px;
+      font-size: 12px;
+      color: #475569;
+      border-bottom: 1px solid #cbd5e1;
+    }
+    .d5-table td {
+      padding: 10px 8px;
+      border-bottom: 1px solid #e2e8f0;
+    }
+    .d5-table td:last-child, .d5-table th:last-child { text-align: right; }
+    .d5-summary {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      padding: 12px 14px;
+    }
+    .d5-summary .r {
+      display: flex;
+      justify-content: space-between;
+      padding: 5px 0;
+      font-size: 15px;
+    }
+    .d5-summary .r.big {
+      font-size: 18px;
+      font-weight: 800;
+      border-top: 1px solid #cbd5e1;
+      margin-top: 6px;
+      padding-top: 10px;
+    }
+
+    @media print {
+      .switcher, .design-caption, .no-print { display: none !important; }
+      body { background: #fff; }
+      .stage { margin: 0 auto; max-width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <div class="switcher">
+    <div class="switcher-inner">
+      <h1>Elektron chek — 5 xil sodda dizayn (tanlab ko‘ring)</h1>
+      <div class="tabs">
+        <button class="tab-btn active" onclick="showDesign(1, this)">1. Katta va Oq</button>
+        <button class="tab-btn" onclick="showDesign(2, this)">2. Qog‘oz chek</button>
+        <button class="tab-btn" onclick="showDesign(3, this)">3. Bank kvitansiyasi</button>
+        <button class="tab-btn" onclick="showDesign(4, this)">4. Rangli bloklar</button>
+        <button class="tab-btn" onclick="showDesign(5, this)">5. Rasmiy nakladnoy</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="stage">
+    <!-- ==================== 1-DIZAYN ==================== -->
+    <div id="d1" class="design-panel active">
+      <p class="design-caption">1-dizayn: Keksalar va oddiy foydalanuvchilar uchun eng katta va aniq shrift</p>
+      <div class="d1-card">
+        <div class="d1-top">
+          <div class="brand">TUNIKA GROUP</div>
+          <div class="sub">Elektron chek · #B-1204</div>
+        </div>
+        <div class="d1-status">⏳ QOLDIQ QARZ: 500 000 so‘m</div>
+        <div class="d1-body">
+          <div class="d1-client">
+            <div class="lbl">Mijoz</div>
+            <div class="val">Botir Karimov</div>
+            <div class="meta">Sana: 09.12.2026 · 14:30</div>
+            <div class="meta">Fason: Hitek · 12 metr</div>
+          </div>
+
+          <div class="d1-items">
+            <div class="d1-item">
+              <div>
+                <div class="name">Tunika 1.25 m (Hitek)</div>
+                <div class="qty">12 metr</div>
+              </div>
+              <div class="price">951 000 so‘m</div>
+            </div>
+            <div class="d1-item">
+              <div>
+                <div class="name">10 lik mix</div>
+                <div class="qty">10 kg × 4 500</div>
+              </div>
+              <div class="price">45 000 so‘m</div>
+            </div>
+            <div class="d1-item">
+              <div>
+                <div class="name">Qo‘shimcha profil</div>
+                <div class="qty">1 metr × 4 000</div>
+              </div>
+              <div class="price">4 000 so‘m</div>
+            </div>
+          </div>
+
+          <div class="d1-sums">
+            <div class="d1-sum-row d1-sum-total">
+              <span>Jami summa</span>
+              <span>1 000 000 so‘m</span>
+            </div>
+            <div class="d1-sum-row d1-sum-paid">
+              <span>✅ To‘landi</span>
+              <span>500 000 so‘m</span>
+            </div>
+            <div class="d1-sum-row d1-sum-debt">
+              <span>📌 Qoldiq</span>
+              <span>500 000 so‘m</span>
+            </div>
+          </div>
+
+          <div class="no-print">
+            <a class="btn-call d1-call" href="tel:+998901234567">📞 Qo‘ng‘iroq qilish (+998 90 123 45 67)</a>
+            <button class="btn-call d1-print" onclick="window.print()">🖨 Chekni saqlash / Chop etish</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== 2-DIZAYN ==================== -->
+    <div id="d2" class="design-panel">
+      <p class="design-caption">2-dizayn: Hammaga tanish oddiy qog‘oz do‘kon cheki ko‘rinishi</p>
+      <div class="d2-wrap">
+        <div class="d2-paper">
+          <div class="d2-center">
+            <div class="d2-brand">TUNIKA GROUP</div>
+            <div class="d2-small">Toshkent sh. · +998 90 123 45 67</div>
+            <div class="d2-small">ELEKTRON CHEK #B-1204</div>
+          </div>
+          <hr class="d2-hr" />
+          <div class="d2-row"><span>Sana:</span><strong>09.12.2026 14:30</strong></div>
+          <div class="d2-row"><span>Mijoz:</span><strong>Botir Karimov</strong></div>
+          <div class="d2-row"><span>Fason:</span><strong>Hitek (12 m)</strong></div>
+          <hr class="d2-hr" />
+          <div class="d2-row"><span>Tunika 1.25 m (12 m)</span><strong>951 000</strong></div>
+          <div class="d2-row"><span>10 lik mix (10 kg)</span><strong>45 000</strong></div>
+          <div class="d2-row"><span>Qo‘shimcha (1 m)</span><strong>4 000</strong></div>
+          <hr class="d2-hr" />
+          <div class="d2-row d2-total"><span>JAMI:</span><span>1 000 000 so‘m</span></div>
+          <div class="d2-row"><span>TO‘LANDI (Naqd):</span><strong>500 000 so‘m</strong></div>
+          <div class="d2-row"><span>QOLDIQ QARZ:</span><strong>500 000 so‘m</strong></div>
+          <hr class="d2-hr" />
+          <div class="d2-center">
+            <div class="d2-stamp">TASDIQLANGAN CHEK</div>
+            <div class="d2-small" style="margin-top:10px;">Xaridingiz uchun rahmat!</div>
+          </div>
+        </div>
+        <div class="d2-zigzag"></div>
+      </div>
+      <div class="d2-actions no-print">
+        <a href="tel:+998901234567" style="background:#16a34a;color:#fff;">📞 Qo‘ng‘iroq</a>
+        <button onclick="window.print()" style="background:#0f172a;color:#fff;">🖨 Saqlash</button>
+      </div>
+    </div>
+
+    <!-- ==================== 3-DIZAYN ==================== -->
+    <div id="d3" class="design-panel">
+      <p class="design-caption">3-dizayn: Payme / Click uslubidagi toza kvitansiya</p>
+      <div class="d3-card">
+        <div class="d3-icon">✓</div>
+        <div class="d3-title">Tunika Group · Buyurtma #B-1204</div>
+        <div class="d3-amount">1 000 000 so‘m</div>
+        <div class="d3-sub">To‘landi: 500 000 so‘m (Naqd)</div>
+
+        <div class="d3-list">
+          <div class="d3-row"><span>Mijoz</span><span>Botir Karimov</span></div>
+          <div class="d3-row"><span>Sana</span><span>09.12.2026, 14:30</span></div>
+          <div class="d3-row"><span>Fason</span><span>Hitek · 12 metr</span></div>
+          <div class="d3-row"><span>Mahsulotlar</span><span>3 ta pozitsiya</span></div>
+          <div class="d3-row"><span>Aloqa</span><span>+998 90 123 45 67</span></div>
+        </div>
+
+        <div class="d3-debt-pill">
+          <span>Qoldiq to‘lov</span>
+          <span>500 000 so‘m</span>
+        </div>
+
+        <div class="d3-btns no-print">
+          <a class="btn-call" style="background:#16a34a;color:#fff;" href="tel:+998901234567">📞 Bog‘lanish</a>
+          <button class="btn-call" style="background:#f1f5f9;color:#0f172a;" onclick="window.print()">📄 Chekni saqlash (PDF)</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== 4-DIZAYN ==================== -->
+    <div id="d4" class="design-panel">
+      <p class="design-caption">4-dizayn: Rangli bloklar — o‘qimasdan ham darhol tushunarli</p>
+      <div class="d4-stack">
+        <div class="d4-head">
+          <span class="tag">ELEKTRON CHEK #B-1204</span>
+          <h2>Tunika Group</h2>
+          <p>Mijoz: <strong>Botir Karimov</strong> · 09.12.2026</p>
+        </div>
+
+        <div class="d4-white" style="text-align:center;">
+          <div style="font-size:14px;color:#64748b;font-weight:700;">UMUMIY BUYURTMA SUMMASI</div>
+          <div style="font-size:30px;font-weight:900;margin-top:4px;">1 000 000 so‘m</div>
+        </div>
+
+        <div class="d4-grid">
+          <div class="d4-box d4-green">
+            <div class="lbl">✅ TO‘LANDI</div>
+            <div class="val">500 000 so‘m</div>
+          </div>
+          <div class="d4-box d4-orange">
+            <div class="lbl">⏳ QOLDIQ</div>
+            <div class="val">500 000 so‘m</div>
+          </div>
+        </div>
+
+        <div class="d4-white">
+          <h3>Buyurtma tafsiloti</h3>
+          <div class="d4-item"><span>Tunika 1.25 m (12 m, Hitek)</span><strong>951 000 so‘m</strong></div>
+          <div class="d4-item"><span>10 lik mix (10 kg)</span><strong>45 000 so‘m</strong></div>
+          <div class="d4-item"><span>Qo‘shimcha (1 m)</span><strong>4 000 so‘m</strong></div>
+        </div>
+
+        <a class="btn-call no-print" style="background:#0f172a;color:#fff;" href="tel:+998901234567">📞 +998 90 123 45 67 — Qo‘ng‘iroq</a>
+      </div>
+    </div>
+
+    <!-- ==================== 5-DIZAYN ==================== -->
+    <div id="d5" class="design-panel">
+      <p class="design-caption">5-dizayn: Rasmiy nakladnoy / hisob-faktura ko‘rinishi</p>
+      <div class="d5-card">
+        <div class="d5-top">
+          <div>
+            <h2>Tunika Group</h2>
+            <p>Toshkent sh. · +998 90 123 45 67</p>
+          </div>
+          <div class="d5-badge">№ B-1204</div>
+        </div>
+        <div class="d5-body">
+          <div class="d5-info">
+            <div><div class="k">Mijoz</div><div class="v">Botir Karimov</div></div>
+            <div><div class="k">Sana</div><div class="v">09.12.2026 14:30</div></div>
+            <div><div class="k">Fason</div><div class="v">Hitek (12 metr)</div></div>
+            <div><div class="k">To‘lov usuli</div><div class="v">Naqd</div></div>
+          </div>
+
+          <table class="d5-table">
+            <thead>
+              <tr>
+                <th>Mahsulot</th>
+                <th>Miqdor</th>
+                <th>Summa</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td>Tunika 1.25 m (Hitek)</td><td>12 m</td><td>951 000</td></tr>
+              <tr><td>10 lik mix</td><td>10 kg</td><td>45 000</td></tr>
+              <tr><td>Qo‘shimcha profil</td><td>1 m</td><td>4 000</td></tr>
+            </tbody>
+          </table>
+
+          <div class="d5-summary">
+            <div class="r"><span>Jami summa:</span><strong>1 000 000 so‘m</strong></div>
+            <div class="r" style="color:#15803d;"><span>To‘landi:</span><strong>500 000 so‘m</strong></div>
+            <div class="r big" style="color:#c2410c;"><span>Qoldiq qarz:</span><span>500 000 so‘m</span></div>
+          </div>
+
+          <div class="no-print" style="margin-top:16px;display:flex;gap:10px;">
+            <a class="btn-call" style="background:#16a34a;color:#fff;font-size:15px;" href="tel:+998901234567">📞 Qo‘ng‘iroq</a>
+            <button class="btn-call" style="background:#e2e8f0;color:#0f172a;font-size:15px;" onclick="window.print()">🖨 Chop etish</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function showDesign(num, btn) {
+      document.querySelectorAll('.design-panel').forEach(function (el) {
+        el.classList.remove('active');
+      });
+      document.querySelectorAll('.tab-btn').forEach(function (el) {
+        el.classList.remove('active');
+      });
+      document.getElementById('d' + num).classList.add('active');
+      btn.classList.add('active');
+    }
+  </script>
+</body>
+</html>

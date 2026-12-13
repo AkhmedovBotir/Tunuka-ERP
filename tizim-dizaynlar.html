@@ -1,0 +1,558 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tunika ERP — Butun tizim uchun 5 xil dizayn</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+      background: #e2e8f0;
+      color: #0f172a;
+      min-height: 100vh;
+      padding-bottom: 40px;
+    }
+
+    /* Switcher bar */
+    .switcher {
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      background: #0f172a;
+      color: #fff;
+      padding: 14px 18px;
+      box-shadow: 0 4px 18px rgba(15, 23, 42, 0.22);
+    }
+    .switcher-inner {
+      max-width: 1240px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .switcher h1 { font-size: 16px; font-weight: 800; }
+    .tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+    .tab-btn {
+      border: 1px solid #334155;
+      background: #1e293b;
+      color: #e2e8f0;
+      padding: 8px 14px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .tab-btn:hover { background: #334155; }
+    .tab-btn.active { background: #ea580c; border-color: #ea580c; color: #fff; }
+
+    .wrap { max-width: 1240px; margin: 22px auto 0; padding: 0 16px; }
+    .panel { display: none; }
+    .panel.active { display: block; }
+    .caption {
+      margin-bottom: 12px;
+      font-size: 14px;
+      font-weight: 600;
+      color: #334155;
+    }
+
+    /* Shared table */
+    table { width: 100%; border-collapse: collapse; }
+    th, td { text-align: left; padding: 12px 14px; font-size: 14px; }
+    .pill {
+      display: inline-block;
+      padding: 4px 10px;
+      border-radius: 99px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .pill-green { background: #dcfce7; color: #166534; }
+    .pill-amber { background: #fef3c7; color: #92400e; }
+    .pill-blue { background: #dbeafe; color: #1e40af; }
+
+    /* ==================== 1-DIZAYN: KATTA TUGMALAR (ENG SODDA) ==================== */
+    .d1-shell {
+      background: #ffffff;
+      border-radius: 24px;
+      padding: 24px;
+      box-shadow: 0 12px 32px rgba(15, 23, 42, 0.08);
+    }
+    .d1-header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding-bottom: 18px;
+      border-bottom: 2px solid #f1f5f9;
+    }
+    .d1-header h2 { font-size: 26px; font-weight: 800; }
+    .d1-cta {
+      background: #16a34a;
+      color: #fff;
+      border: none;
+      padding: 14px 22px;
+      border-radius: 14px;
+      font-size: 16px;
+      font-weight: 800;
+      cursor: pointer;
+    }
+    .d1-kpis {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+      margin: 20px 0;
+    }
+    .d1-kpi {
+      border-radius: 18px;
+      padding: 18px 20px;
+      border: 2px solid #e2e8f0;
+    }
+    .d1-kpi .lbl { font-size: 14px; color: #475569; font-weight: 600; }
+    .d1-kpi .val { font-size: 26px; font-weight: 900; margin-top: 6px; }
+    .d1-tiles {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 14px;
+      margin-bottom: 22px;
+    }
+    .d1-tile {
+      background: #f8fafc;
+      border: 2px solid #cbd5e1;
+      border-radius: 18px;
+      padding: 22px 16px;
+      text-align: center;
+      cursor: pointer;
+      transition: transform 0.12s, border-color 0.12s;
+    }
+    .d1-tile:hover { transform: translateY(-2px); border-color: #ea580c; background: #fff7ed; }
+    .d1-tile .ic { font-size: 34px; margin-bottom: 8px; }
+    .d1-tile .t { font-size: 17px; font-weight: 800; color: #0f172a; }
+    .d1-tile .s { font-size: 12px; color: #64748b; margin-top: 4px; }
+
+    /* ==================== 2-DIZAYN: TOZA OQ SAAS ==================== */
+    .d2-shell {
+      display: grid;
+      grid-template-columns: 240px 1fr;
+      background: #f8fafc;
+      border-radius: 20px;
+      overflow: hidden;
+      border: 1px solid #cbd5e1;
+      min-height: 600px;
+    }
+    .d2-side {
+      background: #ffffff;
+      border-right: 1px solid #e2e8f0;
+      padding: 20px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .d2-logo { font-size: 19px; font-weight: 900; color: #ea580c; padding: 6px 12px 18px; }
+    .d2-nav {
+      padding: 11px 14px;
+      border-radius: 12px;
+      font-size: 14px;
+      font-weight: 600;
+      color: #475569;
+      cursor: pointer;
+    }
+    .d2-nav.active { background: #fff7ed; color: #c2410c; font-weight: 700; }
+    .d2-main { padding: 24px; }
+    .d2-cards {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 14px;
+      margin: 18px 0 22px;
+    }
+    .d2-card {
+      background: #fff;
+      border: 1px solid #e2e8f0;
+      border-radius: 16px;
+      padding: 16px;
+    }
+    .d2-card .lbl { font-size: 12px; color: #64748b; font-weight: 600; }
+    .d2-card .val { font-size: 20px; font-weight: 800; margin-top: 6px; }
+    .d2-table-box {
+      background: #fff;
+      border: 1px solid #e2e8f0;
+      border-radius: 16px;
+      overflow: hidden;
+    }
+    .d2-table-box th { background: #f8fafc; color: #64748b; font-size: 12px; text-transform: uppercase; }
+    .d2-table-box td { border-top: 1px solid #f1f5f9; }
+
+    /* ==================== 3-DIZAYN: TUNGI PREMIUM (DARK) ==================== */
+    .d3-shell {
+      display: grid;
+      grid-template-columns: 230px 1fr;
+      background: #0b1120;
+      color: #f8fafc;
+      border-radius: 22px;
+      overflow: hidden;
+      border: 1px solid #1e293b;
+      min-height: 600px;
+    }
+    .d3-side {
+      background: #0f172a;
+      border-right: 1px solid #1e293b;
+      padding: 20px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .d3-logo { font-size: 19px; font-weight: 900; color: #fb923c; padding: 6px 12px 18px; }
+    .d3-nav {
+      padding: 11px 14px;
+      border-radius: 12px;
+      font-size: 14px;
+      font-weight: 600;
+      color: #94a3b8;
+    }
+    .d3-nav.active { background: #ea580c; color: #fff; }
+    .d3-main { padding: 24px; }
+    .d3-cards {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 14px;
+      margin: 18px 0 22px;
+    }
+    .d3-card {
+      background: #111827;
+      border: 1px solid #1f2937;
+      border-radius: 16px;
+      padding: 16px;
+    }
+    .d3-card .lbl { font-size: 12px; color: #94a3b8; }
+    .d3-card .val { font-size: 20px; font-weight: 800; margin-top: 6px; color: #f8fafc; }
+    .d3-table-box {
+      background: #111827;
+      border: 1px solid #1f2937;
+      border-radius: 16px;
+      overflow: hidden;
+    }
+    .d3-table-box th { background: #0f172a; color: #94a3b8; font-size: 12px; text-transform: uppercase; }
+    .d3-table-box td { border-top: 1px solid #1f2937; color: #e2e8f0; }
+
+    /* ==================== 4-DIZAYN: YUQORI MENYU (KENG EKRAN) ==================== */
+    .d4-shell {
+      background: #faf7f2;
+      border-radius: 22px;
+      overflow: hidden;
+      border: 1px solid #e7e5e4;
+    }
+    .d4-top {
+      background: #ffffff;
+      border-bottom: 1px solid #e7e5e4;
+      padding: 14px 22px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .d4-links { display: flex; flex-wrap: wrap; gap: 6px; }
+    .d4-link {
+      padding: 8px 14px;
+      border-radius: 99px;
+      font-size: 14px;
+      font-weight: 600;
+      color: #57534e;
+    }
+    .d4-link.active { background: #0f172a; color: #fff; }
+    .d4-body { padding: 24px; }
+    .d4-hero {
+      background: linear-gradient(135deg, #0f172a, #1e293b);
+      color: #fff;
+      border-radius: 20px;
+      padding: 22px 24px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      margin-bottom: 20px;
+    }
+
+    /* ==================== 5-DIZAYN: TEZKOR ISH STOLI ==================== */
+    .d5-shell {
+      display: grid;
+      grid-template-columns: 300px 1fr;
+      gap: 18px;
+    }
+    .d5-left {
+      background: #fff;
+      border-radius: 20px;
+      padding: 20px;
+      border: 1px solid #cbd5e1;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .d5-action {
+      width: 100%;
+      padding: 16px;
+      border-radius: 14px;
+      border: none;
+      font-size: 15px;
+      font-weight: 800;
+      text-align: left;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .d5-right {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .d5-card {
+      background: #fff;
+      border-radius: 20px;
+      padding: 20px;
+      border: 1px solid #cbd5e1;
+    }
+
+    @media (max-width: 860px) {
+      .d2-shell, .d3-shell, .d5-shell { grid-template-columns: 1fr; }
+      .d2-cards, .d3-cards { grid-template-columns: repeat(2, 1fr); }
+    }
+  </style>
+</head>
+<body>
+  <div class="switcher">
+    <div class="switcher-inner">
+      <h1>Tunika ERP — Butun tizim uchun 5 xil dizayn</h1>
+      <div class="tabs">
+        <button class="tab-btn active" onclick="show(1, this)">1. Katta tugmalar</button>
+        <button class="tab-btn" onclick="show(2, this)">2. Toza Oq SaaS</button>
+        <button class="tab-btn" onclick="show(3, this)">3. Tungi Premium</button>
+        <button class="tab-btn" onclick="show(4, this)">4. Yuqori menyu</button>
+        <button class="tab-btn" onclick="show(5, this)">5. Tezkor ish stoli</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="wrap">
+    <!-- ==================== 1-DIZAYN ==================== -->
+    <div id="p1" class="panel active">
+      <p class="caption">1-dizayn: Eng sodda — katta tugmalar bilan, kompyuter/telefonni kam biladiganlar uchun</p>
+      <div class="d1-shell">
+        <div class="d1-header">
+          <div>
+            <h2>Tunika Group ERP</h2>
+            <p style="color:#64748b;font-size:14px;margin-top:2px;">Xush kelibsiz, Admin · Bugun: 09.12.2026</p>
+          </div>
+          <button class="d1-cta">+ Yangi buyurtma ochish</button>
+        </div>
+
+        <div class="d1-kpis">
+          <div class="d1-kpi" style="background:#f0fdf4;border-color:#86efac;">
+            <div class="lbl">💰 Joriy balans</div>
+            <div class="val" style="color:#166534;">17 500 000 so‘m</div>
+          </div>
+          <div class="d1-kpi" style="background:#eff6ff;border-color:#93c5fd;">
+            <div class="lbl">📋 Faol buyurtmalar</div>
+            <div class="val" style="color:#1e40af;">4 ta</div>
+          </div>
+          <div class="d1-kpi" style="background:#fff7ed;border-color:#fdba74;">
+            <div class="lbl">⏳ Mijozlardan qarz</div>
+            <div class="val" style="color:#9a3412;">4 500 000 so‘m</div>
+          </div>
+        </div>
+
+        <div class="d1-tiles">
+          <div class="d1-tile"><div class="ic">📋</div><div class="t">Buyurtmalar</div><div class="s">Mijozlar va o‘lchovlar</div></div>
+          <div class="d1-tile"><div class="ic">📦</div><div class="t">Ombor</div><div class="s">Kirim, chiqim, zaxira</div></div>
+          <div class="d1-tile"><div class="ic">🛒</div><div class="t">Sotuv (POS)</div><div class="s">Tezkor sotuv va chek</div></div>
+          <div class="d1-tile"><div class="ic">💳</div><div class="t">Moliya</div><div class="s">Balans, foyda, rosxod</div></div>
+          <div class="d1-tile"><div class="ic">👷</div><div class="t">Brigadalar</div><div class="s">Ustalar va ishlar</div></div>
+          <div class="d1-tile"><div class="ic">⚙️</div><div class="t">Sozlamalar</div><div class="s">Nakladnoy va narxlar</div></div>
+        </div>
+
+        <div class="d2-table-box">
+          <table>
+            <thead>
+              <tr><th>Raqam</th><th>Mijoz</th><th>Holat</th><th>Jami</th><th>Qarz</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><strong>#4</strong></td><td>Botir Karimov</td><td><span class="pill pill-blue">Ombor ishida</span></td><td>1 000 000 so‘m</td><td><span class="pill pill-amber">500 000 so‘m</span></td></tr>
+              <tr><td><strong>#3</strong></td><td>Botir Karimov</td><td><span class="pill pill-green">Yangi / O‘lchov</span></td><td>10 000 000 so‘m</td><td><span class="pill pill-green">0 so‘m</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== 2-DIZAYN ==================== -->
+    <div id="p2" class="panel">
+      <p class="caption">2-dizayn: Zamonaviy, yengil va toza oq SaaS paneli</p>
+      <div class="d2-shell">
+        <aside class="d2-side">
+          <div class="d2-logo">Tunika ERP</div>
+          <div class="d2-nav active">Bosh sahifa</div>
+          <div class="d2-nav">Buyurtmalar</div>
+          <div class="d2-nav">Ombor</div>
+          <div class="d2-nav">Sotuv (POS)</div>
+          <div class="d2-nav">Brigadalar</div>
+          <div class="d2-nav">Moliya</div>
+          <div class="d2-nav">Xodimlar</div>
+          <div class="d2-nav">Sozlamalar</div>
+        </aside>
+        <main class="d2-main">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <div>
+              <h2 style="font-size:22px;font-weight:800;">Bosh sahifa</h2>
+              <p style="font-size:13px;color:#64748b;">Bugungi asosiy ko‘rsatkichlar</p>
+            </div>
+            <button style="background:#ea580c;color:#fff;border:none;padding:10px 16px;border-radius:10px;font-weight:700;">+ Yangi buyurtma</button>
+          </div>
+          <div class="d2-cards">
+            <div class="d2-card"><div class="lbl">Joriy balans</div><div class="val" style="color:#15803d;">17 500 000</div></div>
+            <div class="d2-card"><div class="lbl">Buyurtmalar</div><div class="val">22 000 000</div></div>
+            <div class="d2-card"><div class="lbl">Ombor harajati</div><div class="val" style="color:#be123c;">49 000</div></div>
+            <div class="d2-card"><div class="lbl">Qoldiq qarz</div><div class="val" style="color:#b45309;">4 500 000</div></div>
+          </div>
+          <div class="d2-table-box">
+            <table>
+              <thead>
+                <tr><th>#</th><th>Mijoz</th><th>Brigada</th><th>Holat</th><th>Jami</th><th>Oshib qolgan</th></tr>
+              </thead>
+              <tbody>
+                <tr><td><strong>4</strong></td><td>Botir</td><td><span class="pill pill-amber">Tashqi</span></td><td><span class="pill pill-blue">Ombor ishida</span></td><td>1 000 000 so‘m</td><td><span class="pill pill-green">451 000 so‘m</span></td></tr>
+                <tr><td><strong>3</strong></td><td>Botir</td><td>brigadamiz</td><td><span class="pill pill-blue">Yangi / O‘lchov</span></td><td>10 000 000 so‘m</td><td><span class="pill pill-green">6 000 000 so‘m</span></td></tr>
+                <tr><td><strong>1</strong></td><td>Botir</td><td>brigadamiz</td><td><span class="pill pill-blue">Ombor ishida</span></td><td>10 000 000 so‘m</td><td><span class="pill pill-green">6 000 000 so‘m</span></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </main>
+      </div>
+    </div>
+
+    <!-- ==================== 3-DIZAYN ==================== -->
+    <div id="p3" class="panel">
+      <p class="caption">3-dizayn: Tungi Premium (Dark Mode) — kechqurun ko‘zni charchatmaydi</p>
+      <div class="d3-shell">
+        <aside class="d3-side">
+          <div class="d3-logo">TUNIKA ERP</div>
+          <div class="d3-nav active">Bosh sahifa</div>
+          <div class="d3-nav">Buyurtmalar</div>
+          <div class="d3-nav">Ombor</div>
+          <div class="d3-nav">Sotuv (POS)</div>
+          <div class="d3-nav">Moliya</div>
+          <div class="d3-nav">Brigadalar</div>
+          <div class="d3-nav">Sozlamalar</div>
+        </aside>
+        <main class="d3-main">
+          <h2 style="font-size:22px;font-weight:800;">Moliyaviy va ishlab chiqarish holati</h2>
+          <div class="d3-cards">
+            <div class="d3-card"><div class="lbl">Joriy balans</div><div class="val" style="color:#4ade80;">17 500 000 so‘m</div></div>
+            <div class="d3-card"><div class="lbl">Mijozdan tushgan</div><div class="val">17 500 000 so‘m</div></div>
+            <div class="d3-card"><div class="lbl">Ombor harajati</div><div class="val" style="color:#fb7185;">49 000 so‘m</div></div>
+            <div class="d3-card"><div class="lbl">Nasiya qoldiq</div><div class="val" style="color:#fbbf24;">4 500 000 so‘m</div></div>
+          </div>
+          <div class="d3-table-box">
+            <table>
+              <thead>
+                <tr><th>Buyurtma</th><th>Mijoz</th><th>Holat</th><th>Jami</th><th>To‘langan</th></tr>
+              </thead>
+              <tbody>
+                <tr><td>#4</td><td>Botir Karimov</td><td><span class="pill pill-blue">Ombor ishida</span></td><td>1 000 000 so‘m</td><td style="color:#4ade80;font-weight:700;">500 000 so‘m</td></tr>
+                <tr><td>#3</td><td>Botir Karimov</td><td><span class="pill pill-green">Yangi / O‘lchov</span></td><td>10 000 000 so‘m</td><td style="color:#4ade80;font-weight:700;">6 000 000 so‘m</td></tr>
+                <tr><td>#2</td><td>Botir Karimov</td><td><span class="pill pill-green">Yangi / O‘lchov</span></td><td>1 000 000 so‘m</td><td style="color:#4ade80;font-weight:700;">400 000 so‘m</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </main>
+      </div>
+    </div>
+
+    <!-- ==================== 4-DIZAYN ==================== -->
+    <div id="p4" class="panel">
+      <p class="caption">4-dizayn: Yuqori menyu — yon panel yo‘q, jadvallar to‘liq kenglikda ko‘rinadi</p>
+      <div class="d4-shell">
+        <div class="d4-top">
+          <strong style="font-size:18px;color:#ea580c;">Tunika Group</strong>
+          <div class="d4-links">
+            <span class="d4-link active">Bosh sahifa</span>
+            <span class="d4-link">Buyurtmalar</span>
+            <span class="d4-link">Ombor</span>
+            <span class="d4-link">Sotuv</span>
+            <span class="d4-link">Moliya</span>
+            <span class="d4-link">Sozlamalar</span>
+          </div>
+          <span style="font-size:13px;font-weight:700;color:#475569;">Admin</span>
+        </div>
+        <div class="d4-body">
+          <div class="d4-hero">
+            <div>
+              <p style="font-size:13px;color:#94a3b8;">JORIY BALANS</p>
+              <h2 style="font-size:32px;font-weight:900;margin-top:4px;">17 500 000 so‘m</h2>
+            </div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;">
+              <button style="background:#ea580c;color:#fff;border:none;padding:12px 18px;border-radius:12px;font-weight:700;">+ Buyurtma</button>
+              <button style="background:#16a34a;color:#fff;border:none;padding:12px 18px;border-radius:12px;font-weight:700;">+ Sotuv (POS)</button>
+            </div>
+          </div>
+          <div class="d2-table-box">
+            <table>
+              <thead>
+                <tr><th>Raqam</th><th>Mijoz</th><th>Brigada</th><th>Holat</th><th>Jami</th><th>Avans</th><th>Qarz</th></tr>
+              </thead>
+              <tbody>
+                <tr><td><strong>4</strong></td><td>Botir</td><td>Tashqi</td><td><span class="pill pill-blue">Ombor ishida</span></td><td>1 000 000</td><td>500 000</td><td><span class="pill pill-amber">500 000</span></td></tr>
+                <tr><td><strong>3</strong></td><td>Botir</td><td>brigadamiz</td><td><span class="pill pill-green">Yangi / O‘lchov</span></td><td>10 000 000</td><td>6 000 000</td><td><span class="pill pill-green">0</span></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== 5-DIZAYN ==================== -->
+    <div id="p5" class="panel">
+      <p class="caption">5-dizayn: Tezkor ish stoli — chapda eng kerakli 4 ta amal, o‘ngda jonli natija</p>
+      <div class="d5-shell">
+        <div class="d5-left">
+          <h3 style="font-size:16px;font-weight:800;margin-bottom:4px;">Tezkor amallar</h3>
+          <button class="d5-action" style="background:#ea580c;color:#fff;"><span>📋 Yangi buyurtma</span><span>→</span></button>
+          <button class="d5-action" style="background:#16a34a;color:#fff;"><span>🛒 Tezkor sotuv (POS)</span><span>→</span></button>
+          <button class="d5-action" style="background:#2563eb;color:#fff;"><span>📦 Ombordan chiqim</span><span>→</span></button>
+          <button class="d5-action" style="background:#0f172a;color:#fff;"><span>💳 To‘lov / Rosxod</span><span>→</span></button>
+          <div style="margin-top:8px;padding:14px;background:#f8fafc;border-radius:14px;border:1px solid #e2e8f0;">
+            <div style="font-size:12px;color:#64748b;">Joriy balans</div>
+            <div style="font-size:22px;font-weight:900;color:#15803d;margin-top:4px;">17 500 000 so‘m</div>
+          </div>
+        </div>
+        <div class="d5-right">
+          <div class="d5-card">
+            <h3 style="font-size:17px;font-weight:800;margin-bottom:12px;">So‘nggi buyurtmalar</h3>
+            <table>
+              <thead>
+                <tr><th>#</th><th>Mijoz</th><th>Holat</th><th>Jami</th><th>Qarz</th></tr>
+              </thead>
+              <tbody>
+                <tr><td><strong>#4</strong></td><td>Botir Karimov</td><td><span class="pill pill-blue">Ombor ishida</span></td><td>1 000 000</td><td><span class="pill pill-amber">500 000</span></td></tr>
+                <tr><td><strong>#3</strong></td><td>Botir Karimov</td><td><span class="pill pill-green">Yangi / O‘lchov</span></td><td>10 000 000</td><td><span class="pill pill-green">0</span></td></tr>
+                <tr><td><strong>#2</strong></td><td>Botir Karimov</td><td><span class="pill pill-green">Yangi / O‘lchov</span></td><td>1 000 000</td><td><span class="pill pill-green">0</span></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function show(n, btn) {
+      document.querySelectorAll('.panel').forEach(function (el) { el.classList.remove('active'); });
+      document.querySelectorAll('.tab-btn').forEach(function (el) { el.classList.remove('active'); });
+      document.getElementById('p' + n).classList.add('active');
+      btn.classList.add('active');
+    }
+  </script>
+</body>
+</html>
