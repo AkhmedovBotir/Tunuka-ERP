@@ -1,0 +1,27 @@
+---
+description: Tunika ERP architecture — modular monolith, no extra services
+alwaysApply: true
+---
+
+# Architecture
+
+Tunika ERP is a **modular monolith**.
+
+| Area | Path | Role |
+|------|------|------|
+| Admin UI | `admin/` | React + Vite + Tailwind + Framer Motion |
+| API | `backend/app/api/v1/` | FastAPI routers |
+| Models / services | `backend/app/models/`, `services/` | Shared domain layer |
+
+## Hard rules
+
+- One deployable backend process + PostgreSQL
+- No microservices, message brokers, or sidecar services unless the user explicitly asks
+- New endpoints go under `app/api/v1/`; business logic in `app/services/`
+- Shared infra in `app/core/`
+
+## Roles
+
+`admin` | `warehouse` — enforced on API and UI.
+
+Brigades are managed by admin (no brigadier login / panel).

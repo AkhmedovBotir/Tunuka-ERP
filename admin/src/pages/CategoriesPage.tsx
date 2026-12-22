@@ -16,11 +16,16 @@ import {
   DataTableBody,
   DataTableHead,
 } from '../components/ui/DataTable'
+import { EmptyState } from '../components/ui/EmptyState'
+import { ExportButton } from '../components/ui/ExportButton'
+import { FilterTh } from '../components/ui/FilterTh'
 import { IconButton, RowActions } from '../components/ui/IconButton'
 import { Input } from '../components/ui/Input'
 import { Modal } from '../components/ui/Modal'
 import { PageHeader } from '../components/ui/PageHeader'
+import { SortTh } from '../components/ui/SortTh'
 import { Spinner } from '../components/ui/Spinner'
+import { useClientTable } from '../hooks/useClientTable'
 import type { ProductCategory } from '../types'
 
 export function CategoriesPage() {
@@ -42,21 +47,36 @@ export function CategoriesPage() {
   })
 
   const active = (data ?? []).filter((c) => c.is_active)
+  const table = useClientTable({
+    rows: active,
+    filterFns: {
+      name: (c, v) => c.name.toLowerCase().includes(v.toLowerCase()),
+    },
+    sortFns: {
+      name: (a, b) => a.name.localeCompare(b.name),
+    },
+  })
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-4 sm:space-y-6">
       <PageHeader
         title="Kategoriyalar"
         subtitle="Ombor tovarlari uchun kategoriyalar."
         actions={
-          <Button onClick={() => setCreateOpen(true)}>
-            <IconPlus size={16} />
-            Yangi kategoriya
-          </Button>
+          <>
+            <ExportButton
+              path="/exports/categories.xlsx"
+              filename="kategoriyalar.xlsx"
+            />
+            <Button onClick={() => setCreateOpen(true)}>
+              <IconPlus size={16} />
+              Yangi kategoriya
+            </Button>
+          </>
         }
       />
 
-      <Card title="Kategoriyalar ro'yxati">
+      <Card title="Kategoriyalar ro'yxati" flushTable>
         {isLoading ? (
           <Spinner />
         ) : error ? (
@@ -64,19 +84,51 @@ export function CategoriesPage() {
             {extractErrorMessage(error)}
           </p>
         ) : active.length === 0 ? (
-          <p className="text-sm text-[var(--color-muted)]">
-            Hali kategoriya yo&apos;q
-          </p>
+          <EmptyState title="Hali kategoriya yo‘q" />
+        ) : table.rows.length === 0 ? (
+          <EmptyState
+            title="Filter bo‘yicha topilmadi"
+            action={
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => table.clearFilters()}
+              >
+                Filtrni tozalash
+              </Button>
+            }
+          />
         ) : (
           <DataTable>
             <DataTableHead>
               <tr>
-                <th className="px-4 py-3">Nomi</th>
+                <FilterTh
+                  label="Nomi"
+                  active={!!table.filters.name}
+                  open={table.openFilter === 'name'}
+                  onToggle={() => table.toggleFilter('name')}
+                >
+                  <Input
+                    value={table.filters.name ?? ''}
+                    onChange={(e) => table.setFilter('name', e.target.value)}
+                    placeholder="Nomi..."
+                  />
+                  <div className="mt-1">
+                    <SortTh
+                      label="Saralash"
+                      sortKey="name"
+                      activeKey={table.sortKey}
+                      dir={table.sortDir}
+                      onSort={table.onSort}
+                      inline
+                    />
+                  </div>
+                </FilterTh>
                 <th className="px-4 py-3 text-right">Amallar</th>
               </tr>
             </DataTableHead>
             <DataTableBody>
-              {active.map((c) => (
+              {table.rows.map((c) => (
                 <tr key={c.id}>
                   <td className="px-4 py-3 font-medium">{c.name}</td>
                   <td className="px-4 py-3 text-right">
@@ -204,9 +256,6 @@ function CategoryNameModal({
           required
           autoFocus
         />
-        {error && (
-          <p className="text-sm text-[var(--color-danger)]">{error}</p>
-        )}
       </form>
     </Modal>
   )

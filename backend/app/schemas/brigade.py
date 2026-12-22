@@ -13,8 +13,15 @@ class BrigadeBase(BaseModel):
     notes: str | None = None
 
 
+class BrigadeMemberCreate(BaseModel):
+    full_name: str
+    phone: str | None = None
+    role_title: str | None = None
+    is_active: bool = True
+
+
 class BrigadeCreate(BrigadeBase):
-    pass
+    members: list[BrigadeMemberCreate] = []
 
 
 class BrigadeUpdate(BaseModel):
@@ -32,13 +39,6 @@ class BrigadeOut(BrigadeBase, ORMModel):
     busy_until: date | None = None
     free_from: date | None = None
     is_busy: bool = False
-
-
-class BrigadeMemberCreate(BaseModel):
-    full_name: str
-    phone: str | None = None
-    role_title: str | None = None
-    is_active: bool = True
 
 
 class BrigadeMemberUpdate(BaseModel):

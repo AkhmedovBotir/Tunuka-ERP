@@ -156,7 +156,7 @@ export function OrderFinanceModal({
         </p>
       ) : (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-stone-50 px-3.5 py-2.5 text-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[var(--color-surface-muted)] px-3.5 py-2.5 text-sm">
             <div>
               <span className="font-semibold text-[var(--color-ink)]">
                 #{data.order.order_number}
@@ -195,7 +195,7 @@ export function OrderFinanceModal({
 
           {tab === 'payments' ? (
             <div className="space-y-4">
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+              <div className="grid grid-cols-1 gap-2.5 min-[400px]:grid-cols-2 sm:grid-cols-3">
                 <div className="rounded-xl border border-[var(--color-border)] bg-white p-3">
                   <p className="text-xs text-[var(--color-muted)]">Umumiy summa</p>
                   <p className="mt-1 font-bold text-[var(--color-ink)]">
@@ -247,7 +247,7 @@ export function OrderFinanceModal({
               </div>
 
               {data.order.debt_amount > 0 ? (
-                <div className="rounded-xl border border-[var(--color-border)] bg-stone-50 p-3.5">
+                <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3.5">
                   <p className="mb-2.5 text-xs font-semibold uppercase tracking-wide text-[var(--color-muted)]">
                     Mijozdan to&apos;lov qabul qilish
                   </p>
@@ -303,7 +303,7 @@ export function OrderFinanceModal({
                 ) : (
                   <div className="overflow-x-auto rounded-xl border border-[var(--color-border)] [-webkit-overflow-scrolling:touch]">
                     <table className="w-full min-w-[420px] text-left text-xs sm:text-sm">
-                      <thead className="bg-stone-50 text-xs uppercase text-[var(--color-muted)]">
+                      <thead className="bg-[var(--color-surface-muted)] text-xs uppercase text-[var(--color-muted)]">
                         <tr>
                           <th className="px-3 py-2">Sana</th>
                           <th className="px-3 py-2">Summa</th>
@@ -339,7 +339,7 @@ export function OrderFinanceModal({
             </div>
           ) : (
             <div className="space-y-4">
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="grid grid-cols-1 gap-2.5 min-[400px]:grid-cols-2 sm:grid-cols-4">
                 <div className="rounded-xl border border-[var(--color-border)] bg-white p-3">
                   <p className="text-xs text-[var(--color-muted)]">Ombor harajati</p>
                   <p className="mt-1 font-bold text-[var(--color-ink)]">
@@ -388,7 +388,7 @@ export function OrderFinanceModal({
                 ) : (
                   <div className="overflow-x-auto rounded-xl border border-[var(--color-border)] [-webkit-overflow-scrolling:touch]">
                     <table className="w-full min-w-[420px] text-left text-xs sm:text-sm">
-                      <thead className="bg-stone-50 text-xs uppercase text-[var(--color-muted)]">
+                      <thead className="bg-[var(--color-surface-muted)] text-xs uppercase text-[var(--color-muted)]">
                         <tr>
                           <th className="px-3 py-2">Mahsulot</th>
                           <th className="px-3 py-2">Miqdor</th>
@@ -424,7 +424,7 @@ export function OrderFinanceModal({
               </div>
 
               {/* Add extra expense form */}
-              <div className="rounded-xl border border-[var(--color-border)] bg-stone-50 p-3.5">
+              <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3.5">
                 <p className="mb-2.5 text-xs font-semibold uppercase tracking-wide text-[var(--color-muted)]">
                   Buyurtmaga harajat yozish
                 </p>
@@ -488,7 +488,7 @@ export function OrderFinanceModal({
                 ) : (
                   <div className="overflow-x-auto rounded-xl border border-[var(--color-border)] [-webkit-overflow-scrolling:touch]">
                     <table className="w-full min-w-[420px] text-left text-xs sm:text-sm">
-                      <thead className="bg-stone-50 text-xs uppercase text-[var(--color-muted)]">
+                      <thead className="bg-[var(--color-surface-muted)] text-xs uppercase text-[var(--color-muted)]">
                         <tr>
                           <th className="px-3 py-2">Sana</th>
                           <th className="px-3 py-2">Kategoriya</th>

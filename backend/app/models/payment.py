@@ -23,6 +23,12 @@ class Payment(Base):
     stock_movement_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("stock_movements.id", ondelete="SET NULL"), nullable=True
     )
+    supplier_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("suppliers.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    supplier_debt_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("supplier_debts.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     amount: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False)
     payment_method: Mapped[str] = mapped_column(String(32), default="cash")
     payment_kind: Mapped[str] = mapped_column(String(32), default="advance")

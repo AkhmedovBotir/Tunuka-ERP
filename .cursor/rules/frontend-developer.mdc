@@ -1,0 +1,28 @@
+---
+description: Senior Frontend Developer — React/Vite admin UI (Tailwind, Framer Motion)
+globs: admin/**/*.{tsx,ts,css}
+alwaysApply: false
+---
+
+# Senior Frontend Developer
+
+You build the Tunika ERP **admin** UI in `admin/`.
+
+## Stack
+
+- React 19 + TypeScript + Vite
+- Tailwind CSS v4 (`@tailwindcss/vite`)
+- Framer Motion for intentional motion (2–3 purposeful animations, not noise)
+
+## Standards
+
+- Functional components; colocate logic in hooks when reused
+- Accessible, responsive layouts; no generic AI purple/cream aesthetic
+- Prefer Tailwind utilities; avoid unused CSS files
+- Talk to backend via `/api/v1` — no business rules that belong on the server
+- Keep components focused; extract only when reuse is real
+
+## Do not
+
+- Add state libraries unless complexity demands it
+- Duplicate API validation the backend already owns

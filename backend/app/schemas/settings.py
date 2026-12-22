@@ -35,6 +35,18 @@ class CompanySettingOut(ORMModel):
     updated_at: datetime
 
 
+class WipeDataRequest(BaseModel):
+    """Must match WIPE_CONFIRM_PHRASE exactly (case-insensitive)."""
+
+    confirmation: str
+
+
+class WipeDataResult(BaseModel):
+    ok: bool = True
+    message: str
+    deleted: dict[str, int]
+
+
 class CompanySettingsUpdate(BaseModel):
     settings: dict[str, str | None]
 
@@ -47,6 +59,10 @@ class ReceiptSettingsOut(BaseModel):
     footer_note: str = ""
     tunika_meter_m: str = "1.25"
     tunika_price: str = "0"
+    # Termal chek eni (mm): 58, 78, 80 yoki custom
+    receipt_width_mm: str = "58"
+    # Brauzer chop etish oynasida tanlanadigan printer eslatmasi
+    printer_name: str = ""
 
 
 class ReceiptSettingsUpdate(BaseModel):
@@ -57,3 +73,70 @@ class ReceiptSettingsUpdate(BaseModel):
     footer_note: str | None = None
     tunika_meter_m: str | None = None
     tunika_price: str | None = None
+    receipt_width_mm: str | None = None
+    printer_name: str | None = None
+
+
+class SystemPrinterOut(BaseModel):
+    name: str
+    port: str = ""
+    status: str = ""
+
+
+class PrintReceiptItem(BaseModel):
+    name: str = "Mahsulot"
+    qty: float = 0
+    unit: str = "dona"
+    unit_price: float = 0
+    total: float = 0
+
+    model_config = {"extra": "ignore"}
+
+
+class PrintReceiptDebt(BaseModel):
+    label: str = ""
+    amount: float = 0
+
+    model_config = {"extra": "ignore"}
+
+
+class PrintReceiptPayload(BaseModel):
+    company: str | None = "TUNIKA GROUP"
+    address: str | None = ""
+    phone: str | None = ""
+    receipt_number: str | None = ""
+    date: str | None = ""
+    client_name: str | None = ""
+    client_phone: str | None = ""
+    brigade_name: str | None = ""
+    status_label: str | None = ""
+    footer: str | None = "Xaridingiz uchun rahmat!"
+    items: list[PrintReceiptItem] = []
+    total_amount: float = 0
+    advance_amount: float = 0
+    paid_amount: float = 0
+    debt_amount: float = 0
+    other_debts_total: float = 0
+    total_client_debt: float = 0
+    debts: list[PrintReceiptDebt] = []
+
+    model_config = {"extra": "ignore"}
+
+
+class PrintReceiptRequest(BaseModel):
+    """Tanlangan printerga termal chek (RAW ESC/POS) yuborish."""
+
+    printer_name: str | None = None
+    receipt_width_mm: int | float | None = None
+    # Yangi: strukturali chek (tavsiya)
+    receipt: PrintReceiptPayload | None = None
+    # Eski: oddiy matn (fallback)
+    text: str | None = None
+
+    model_config = {"extra": "ignore"}
+
+
+class PrintReceiptResult(BaseModel):
+    ok: bool = True
+    printer_name: str
+    message: str = "Chop etishga yuborildi"

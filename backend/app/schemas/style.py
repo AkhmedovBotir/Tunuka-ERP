@@ -1,4 +1,5 @@
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 
 from pydantic import BaseModel, Field, computed_field, model_validator
@@ -9,11 +10,15 @@ from app.schemas.common import ORMModel
 class StyleCreate(BaseModel):
     name: str = Field(min_length=1, max_length=128)
     notes: str | None = None
+    price_per_sqm: Decimal = Decimal("0")
+    expense_per_sqm: Decimal = Decimal("0")
 
 
 class StyleUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=128)
     notes: str | None = None
+    price_per_sqm: Decimal | None = None
+    expense_per_sqm: Decimal | None = None
     is_active: bool | None = None
 
 
@@ -22,6 +27,8 @@ class StyleOut(ORMModel):
     name: str
     image_urls: list[str] = Field(default_factory=list)
     notes: str | None
+    price_per_sqm: Decimal = Decimal("0")
+    expense_per_sqm: Decimal = Decimal("0")
     is_active: bool
     created_at: datetime
     updated_at: datetime
@@ -44,6 +51,8 @@ class StyleOut(ORMModel):
             "name": data.name,
             "image_urls": urls,
             "notes": data.notes,
+            "price_per_sqm": getattr(data, "price_per_sqm", None) or Decimal("0"),
+            "expense_per_sqm": getattr(data, "expense_per_sqm", None) or Decimal("0"),
             "is_active": data.is_active,
             "created_at": data.created_at,
             "updated_at": data.updated_at,

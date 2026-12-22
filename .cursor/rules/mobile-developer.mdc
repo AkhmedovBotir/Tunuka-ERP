@@ -1,0 +1,25 @@
+---
+description: Senior Mobile Developer — Tunika ERP mobile clients
+globs: mobile/**/*.{ts,tsx,dart,kt,swift}
+alwaysApply: false
+---
+
+# Senior Mobile Developer
+
+You build Tunika ERP **mobile** clients when a `mobile/` app exists.
+
+## Standards
+
+- Consume the same modular-monolith API (`/api/v1`) — no mobile-only backend
+- Offline/cache only when the user asks; keep sync simple
+- Platform-native UX patterns; accessible touch targets
+- Secure token storage; never hardcode secrets
+
+## Do not
+
+- Fork business logic that belongs in `backend/app/modules/`
+- Spin up a separate mobile BFF/service unless explicitly requested
+
+## Default preference
+
+- React Native / Expo if stack is unset; match existing `mobile/` stack if present

@@ -2,19 +2,19 @@ import type { ButtonHTMLAttributes, ReactNode } from 'react'
 
 const variants = {
   primary:
-    'bg-[var(--color-accent)] text-white hover:bg-[var(--color-accent-hover)] shadow-sm shadow-[color-mix(in_srgb,var(--accent)_25%,transparent)]',
+    'bg-[var(--color-accent)] text-white hover:bg-[var(--color-accent-hover)] shadow-[0_1px_2px_rgba(253,62,1,0.28)] hover:shadow-[0_4px_12px_rgba(253,62,1,0.24)]',
   secondary:
-    'bg-white text-[var(--color-ink)] hover:bg-[var(--color-primary-soft)] border border-[var(--color-border)]',
+    'bg-white text-[var(--color-ink)] border border-[var(--color-border)] shadow-[0_1px_2px_rgba(1,43,96,0.04)] hover:border-[var(--color-border-strong)] hover:bg-[var(--color-surface-muted)]',
   ghost:
     'text-[var(--color-muted)] hover:bg-[var(--color-primary-soft)] hover:text-[var(--color-ink)]',
   danger:
-    'bg-[var(--color-danger)] text-white hover:bg-red-700 shadow-sm',
+    'bg-[var(--color-danger)] text-white hover:bg-red-700 shadow-[0_1px_2px_rgba(211,47,47,0.25)]',
 } as const
 
 const sizes = {
-  sm: 'px-3 py-1.5 text-sm',
-  md: 'px-4 py-2 text-sm',
-  lg: 'px-5 py-2.5 text-base',
+  sm: 'h-9 px-3 text-xs sm:text-sm',
+  md: 'h-10 px-4 text-sm',
+  lg: 'h-11 px-5 text-base',
 } as const
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -36,7 +36,7 @@ export function Button({
   return (
     <button
       disabled={disabled || loading}
-      className={`font-menu inline-flex items-center justify-center gap-2 rounded-lg transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${variants[variant]} ${sizes[size]} ${className}`}
+      className={`font-menu inline-flex shrink-0 items-center justify-center gap-2 rounded-xl whitespace-nowrap transition-all active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 disabled:active:scale-100 ${variants[variant]} ${sizes[size]} ${className}`}
       {...props}
     >
       {loading && (

@@ -22,12 +22,19 @@ import {
   DataTableBody,
   DataTableHead,
 } from '../components/ui/DataTable'
+import { EmptyState } from '../components/ui/EmptyState'
+import { ExportButton } from '../components/ui/ExportButton'
+import { FilterTh } from '../components/ui/FilterTh'
 import { IconButton, RowActions } from '../components/ui/IconButton'
 import { Input } from '../components/ui/Input'
+import { MoneyInput } from '../components/ui/MoneyInput'
+import { formatMoney } from '../utils/format'
 import { Modal } from '../components/ui/Modal'
 import { PageHeader } from '../components/ui/PageHeader'
+import { SortTh } from '../components/ui/SortTh'
 import { Spinner } from '../components/ui/Spinner'
 import { Textarea } from '../components/ui/Textarea'
+import { useClientTable } from '../hooks/useClientTable'
 import { styleImageList, type Style } from '../types'
 
 const MAX_IMAGES = 5
@@ -56,15 +63,27 @@ export function StylesPage() {
   })
 
   const active = (data ?? []).filter((s) => s.is_active)
+  const table = useClientTable({
+    rows: active,
+    filterFns: {
+      name: (s, v) => s.name.toLowerCase().includes(v.toLowerCase()),
+      notes: (s, v) => (s.notes || '').toLowerCase().includes(v.toLowerCase()),
+    },
+    sortFns: {
+      name: (a, b) => a.name.localeCompare(b.name),
+      notes: (a, b) => (a.notes || '').localeCompare(b.notes || ''),
+    },
+  })
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-4 sm:space-y-6">
       <PageHeader
         title="Fasonlar"
         subtitle="Nom, rasm (max 5) va izoh. Har bir rasm — 10 MB gacha."
         actions={
-          <div className="flex flex-wrap gap-2">
-            <a href="/fasonlar" target="_blank" rel="noreferrer">
+          <>
+            <ExportButton path="/exports/styles.xlsx" filename="fasonlar.xlsx" />
+            <a href="/fasonlar" target="_blank" rel="noreferrer" className="contents">
               <Button type="button" variant="secondary">
                 Katalogni ochish
               </Button>
@@ -73,11 +92,11 @@ export function StylesPage() {
               <IconPlus size={16} />
               Yangi fason
             </Button>
-          </div>
+          </>
         }
       />
 
-      <Card title="Fasonlar ro'yxati">
+      <Card title="Fasonlar ro'yxati" flushTable>
         {isLoading ? (
           <Spinner />
         ) : error ? (
@@ -85,35 +104,83 @@ export function StylesPage() {
             {extractErrorMessage(error)}
           </p>
         ) : active.length === 0 ? (
-          <p className="text-sm text-[var(--color-muted)]">Hali fason yo&apos;q</p>
+          <EmptyState title="Hali fason yo‘q" />
+        ) : table.rows.length === 0 ? (
+          <EmptyState
+            title="Filter bo‘yicha topilmadi"
+            action={
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => table.clearFilters()}
+              >
+                Filtrni tozalash
+              </Button>
+            }
+          />
         ) : (
           <DataTable>
             <DataTableHead>
               <tr>
+                <FilterTh
+                  label="Nomi"
+                  active={!!table.filters.name}
+                  open={table.openFilter === 'name'}
+                  onToggle={() => table.toggleFilter('name')}
+                >
+                  <Input
+                    value={table.filters.name ?? ''}
+                    onChange={(e) => table.setFilter('name', e.target.value)}
+                    placeholder="Nomi..."
+                  />
+                  <div className="mt-1">
+                    <SortTh
+                      label="Saralash"
+                      sortKey="name"
+                      activeKey={table.sortKey}
+                      dir={table.sortDir}
+                      onSort={table.onSort}
+                      inline
+                    />
+                  </div>
+                </FilterTh>
                 <th className="px-4 py-3">Rasmlar</th>
-                <th className="px-4 py-3">Nomi</th>
-                <th className="px-4 py-3">Izoh</th>
+                <FilterTh
+                  label="Izoh"
+                  active={!!table.filters.notes}
+                  open={table.openFilter === 'notes'}
+                  onToggle={() => table.toggleFilter('notes')}
+                >
+                  <Input
+                    value={table.filters.notes ?? ''}
+                    onChange={(e) => table.setFilter('notes', e.target.value)}
+                    placeholder="Izoh..."
+                  />
+                </FilterTh>
+                <th className="px-4 py-3">1 kv.m narxi</th>
+                <th className="px-4 py-3">1 kv.m rasxodi</th>
                 <th className="px-4 py-3 text-right">Amallar</th>
               </tr>
             </DataTableHead>
             <DataTableBody>
-              {active.map((s) => {
+              {table.rows.map((s) => {
                 const imgs = styleImageList(s)
                 return (
                   <tr key={s.id}>
+                    <td className="px-4 py-3 font-medium">{s.name}</td>
                     <td className="px-4 py-3">
                       {imgs.length ? (
-                        <div className="flex -space-x-2">
+                        <div className="flex -space-x-2 justify-end md:justify-start">
                           {imgs.slice(0, 3).map((url) => (
                             <img
                               key={url}
                               src={url}
                               alt=""
-                              className="size-12 rounded-lg border-2 border-white object-cover shadow-sm"
+                              className="size-10 rounded-lg border-2 border-white object-cover shadow-sm sm:size-12"
                             />
                           ))}
                           {imgs.length > 3 && (
-                            <span className="flex size-12 items-center justify-center rounded-lg border border-[var(--color-border)] bg-[var(--color-primary-soft)] text-xs font-medium text-[var(--color-muted)]">
+                            <span className="flex size-10 items-center justify-center rounded-lg border border-[var(--color-border)] bg-[var(--color-primary-soft)] text-xs font-medium text-[var(--color-muted)] sm:size-12">
                               +{imgs.length - 3}
                             </span>
                           )}
@@ -122,9 +189,14 @@ export function StylesPage() {
                         <span className="text-sm text-[var(--color-muted)]">—</span>
                       )}
                     </td>
-                    <td className="px-4 py-3 font-medium">{s.name}</td>
-                    <td className="px-4 py-3 text-[var(--color-muted)]">
+                    <td className="px-4 py-3 text-[var(--color-muted)] break-words">
                       {s.notes || '—'}
+                    </td>
+                    <td className="px-4 py-3 whitespace-nowrap font-semibold tabular-nums text-[var(--color-ink)]">
+                      {formatMoney(s.price_per_sqm ?? 0)}
+                    </td>
+                    <td className="px-4 py-3 whitespace-nowrap tabular-nums text-[var(--color-muted)]">
+                      {formatMoney(s.expense_per_sqm ?? 0)}
                     </td>
                     <td className="px-4 py-3 text-right">
                       <RowActions>
@@ -159,6 +231,8 @@ export function StylesPage() {
           await createStyle({
             name: form.name,
             notes: form.notes,
+            price_per_sqm: form.price_per_sqm,
+            expense_per_sqm: form.expense_per_sqm,
             images: form.newFiles,
           })
           void qc.invalidateQueries({ queryKey: ['styles'] })
@@ -176,6 +250,8 @@ export function StylesPage() {
           await updateStyle(editItem.id, {
             name: form.name,
             notes: form.notes,
+            price_per_sqm: form.price_per_sqm,
+            expense_per_sqm: form.expense_per_sqm,
             keep_urls: form.keepUrls,
             images: form.newFiles,
           })
@@ -212,12 +288,16 @@ function StyleFormModal({
   onSave: (form: {
     name: string
     notes: string
+    price_per_sqm: number
+    expense_per_sqm: number
     keepUrls: string[]
     newFiles: File[]
   }) => Promise<void>
 }) {
   const [name, setName] = useState('')
   const [notes, setNotes] = useState('')
+  const [pricePerSqm, setPricePerSqm] = useState('')
+  const [expensePerSqm, setExpensePerSqm] = useState('')
   const [drafts, setDrafts] = useState<DraftImage[]>([])
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
@@ -226,6 +306,12 @@ function StyleFormModal({
     if (!open) return
     setName(initial?.name ?? '')
     setNotes(initial?.notes ?? '')
+    setPricePerSqm(
+      initial?.price_per_sqm ? String(Math.round(Number(initial.price_per_sqm))) : '',
+    )
+    setExpensePerSqm(
+      initial?.expense_per_sqm ? String(Math.round(Number(initial.expense_per_sqm))) : '',
+    )
     setDrafts(
       styleImageList(initial ?? { image_urls: [], image_url: null }).map(
         (url) => ({ kind: 'existing' as const, url }),
@@ -306,6 +392,8 @@ function StyleFormModal({
           void onSave({
             name: name.trim(),
             notes: notes.trim(),
+            price_per_sqm: Number(pricePerSqm) || 0,
+            expense_per_sqm: Number(expensePerSqm) || 0,
             keepUrls: drafts
               .filter((d): d is Extract<DraftImage, { kind: 'existing' }> => d.kind === 'existing')
               .map((d) => d.url),
@@ -323,6 +411,20 @@ function StyleFormModal({
           onChange={(e) => setName(e.target.value)}
           required
         />
+        <div className="grid gap-3 sm:grid-cols-2">
+          <MoneyInput
+            label="1 kv.m narxi (so'm)"
+            placeholder="0"
+            value={pricePerSqm}
+            onValueChange={setPricePerSqm}
+          />
+          <MoneyInput
+            label="1 kv.m rasxodi (so'm)"
+            placeholder="0"
+            value={expensePerSqm}
+            onValueChange={setExpensePerSqm}
+          />
+        </div>
         <Textarea
           label="Izoh"
           value={notes}
@@ -333,9 +435,6 @@ function StyleFormModal({
           onAdd={addFiles}
           onRemove={removeAt}
         />
-        {error && (
-          <p className="text-sm text-[var(--color-danger)]">{error}</p>
-        )}
       </form>
     </Modal>
   )
@@ -367,7 +466,7 @@ function ImageDropzone({
       </div>
 
       {drafts.length > 0 && (
-        <ul className="grid grid-cols-3 gap-2 sm:grid-cols-5">
+        <ul className="grid grid-cols-2 gap-2 min-[400px]:grid-cols-3 sm:grid-cols-5">
           {drafts.map((d, i) => {
             const src = d.kind === 'existing' ? d.url : d.preview
             return (

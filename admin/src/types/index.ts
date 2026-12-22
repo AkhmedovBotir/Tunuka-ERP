@@ -131,14 +131,18 @@ export interface Style {
   image_url: string | null
   image_urls: string[]
   notes: string | null
+  price_per_sqm: number
+  expense_per_sqm: number
   is_active: boolean
   created_at: string
   updated_at: string
 }
 
 export function styleImageList(style: Pick<Style, 'image_urls' | 'image_url'>): string[] {
-  if (style.image_urls?.length) return style.image_urls
-  return style.image_url ? [style.image_url] : []
+  const urls = style.image_urls?.length ? style.image_urls : (style.image_url ? [style.image_url] : [])
+  // Prepend API base URL for relative upload paths
+  const API_BASE = 'https://api.tunikagroup.uz'
+  return urls.map(url => url.startsWith('/uploads/') ? `${API_BASE}${url}` : url)
 }
 
 /** @deprecated use ProductCategory.key string */
@@ -163,6 +167,14 @@ export interface WarehouseItem {
   updated_at: string
 }
 
+export interface Supplier {
+  id: number
+  name: string
+  phone: string | null
+  created_at: string
+  updated_at: string
+}
+
 export interface StockMovement {
   id: number
   movement_type: string
@@ -170,6 +182,7 @@ export interface StockMovement {
   item?: WarehouseItem
   order_id: number | null
   client_id: number | null
+  supplier_id?: number | null
   figure_or_cut_spec: string | null
   dimensions_text: string | null
   input_qty: number
@@ -229,6 +242,10 @@ export interface ReceiptSettings {
   tunika_meter_m: string
   /** Tunika 1 birlik narxi (so'm) */
   tunika_price: string
+  /** Termal chek eni (mm): 58, 78, 80 yoki custom */
+  receipt_width_mm: string
+  /** Chop etishda tanlanadigan printer eslatmasi */
+  printer_name: string
 }
 
 export interface NakladnoyData {

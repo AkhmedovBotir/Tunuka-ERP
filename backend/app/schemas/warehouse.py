@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
 from pydantic import BaseModel, Field
@@ -54,6 +54,7 @@ class StockMovementCreate(BaseModel):
     item_id: int
     order_id: int | None = None
     client_id: int | None = None
+    supplier_id: int | None = None
     brigade_id: int | None = None
     figure_or_cut_spec: str | None = None
     dimensions_text: str | None = None
@@ -67,6 +68,21 @@ class StockMovementCreate(BaseModel):
     payment_type: str | None = None
     notes: str | None = None
     client_request_id: str | None = None
+    # Faqat in_factory: mahsulot chiqim (sotuv) narxini yangilash
+    sell_price: Decimal | None = None
+
+
+class StockMovementUpdate(BaseModel):
+    """Kirim (in_factory) tahrirlash."""
+
+    item_id: int | None = None
+    supplier_id: int | None = None
+    input_qty: Decimal | None = None
+    total_qty: Decimal | None = None
+    unit_price: Decimal | None = None
+    total_amount: Decimal | None = None
+    sell_price: Decimal | None = None
+    notes: str | None = None
 
 
 class StockDeductRequest(BaseModel):
@@ -95,6 +111,7 @@ class StockMovementOut(ORMModel):
     item_id: int
     order_id: int | None
     client_id: int | None
+    supplier_id: int | None = None
     brigade_id: int | None
     figure_or_cut_spec: str | None
     dimensions_text: str | None
@@ -217,11 +234,29 @@ class WarehouseStatsOverview(BaseModel):
     total_sales_amount: Decimal = Decimal("0")
     paid_amount: Decimal = Decimal("0")
     debt_amount: Decimal = Decimal("0")
+    # Buyurtma avanslari (Payment.payment_kind=advance), davr bo'yicha
+    order_advance_total: Decimal = Decimal("0")
     open_debt_total: Decimal = Decimal("0")
     open_debt_count: int = 0
     debt_repaid_period: Decimal = Decimal("0")
     low_stock_count: int = 0
     active_items: int = 0
+    # Asosiy statistika bilan bir xil (davr bo‘yicha balans harakati)
+    balance_in_total: Decimal = Decimal("0")
+    balance_out_total: Decimal = Decimal("0")
+
+
+class WarehouseStatsBalance(BaseModel):
+    """compute_balance — Stats / Finance bilan bir xil formula."""
+
+    orders_paid_total: Decimal = Decimal("0")
+    orders_warehouse_cost: Decimal = Decimal("0")
+    orders_manual_expenses: Decimal = Decimal("0")
+    orders_surplus: Decimal = Decimal("0")
+    pos_paid_total: Decimal = Decimal("0")
+    manual_in_total: Decimal = Decimal("0")
+    manual_out_total: Decimal = Decimal("0")
+    current_balance: Decimal = Decimal("0")
 
 
 class WarehouseStatsOut(BaseModel):
@@ -229,8 +264,116 @@ class WarehouseStatsOut(BaseModel):
     date_from: datetime | None = None
     date_to: datetime | None = None
     overview: WarehouseStatsOverview
+    balance: WarehouseStatsBalance
     by_movement_type: list[WarehouseStatsBucket]
     by_payment_type: list[WarehouseStatsBucket]
     top_items_out: list[WarehouseStatsItemRow]
     low_stock_items: list[WarehouseStatsItemRow]
+    stock_items: list[WarehouseStatsItemRow] = []
     open_debts: list[WarehouseStatsDebtRow]
+
+
+class SupplierCreate(BaseModel):
+    name: str
+    phone: str | None = None
+
+
+class SupplierUpdate(BaseModel):
+    name: str | None = None
+    phone: str | None = None
+
+
+class SupplierOut(ORMModel):
+    id: int
+    name: str
+    phone: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class SupplierDebtOut(ORMModel):
+    id: int
+    supplier_id: int
+    supplier_name: str | None = None
+    supplier_phone: str | None = None
+    stock_movement_id: int | None = None
+    receipt_number: str | None = None
+    item_name: str | None = None
+    original_amount: Decimal
+    remaining_amount: Decimal
+    is_paid_off: bool
+    notes: str | None = None
+    created_at: datetime
+    last_payment_at: datetime | None = None
+
+
+class SupplierDebtRepay(BaseModel):
+    amount: Decimal = Field(..., gt=0)
+    payment_method: str = "cash"
+    notes: str | None = None
+
+
+class SupplierDebtPaymentOut(ORMModel):
+    id: int
+    amount: Decimal
+    payment_method: str
+    payment_kind: str
+    notes: str | None = None
+    created_at: datetime
+
+
+class MaterialRequestLineIn(BaseModel):
+    item_id: int
+    qty: Decimal = Field(..., gt=0)
+    unit_price: Decimal | None = Field(default=None, ge=0)
+
+
+class MaterialRequestCreate(BaseModel):
+    order_id: int
+    lines: list[MaterialRequestLineIn] = Field(..., min_length=1)
+    notes: str | None = None
+
+
+class MaterialRequestUpdate(BaseModel):
+    lines: list[MaterialRequestLineIn] = Field(..., min_length=1)
+    notes: str | None = None
+
+
+class MaterialRequestReturn(BaseModel):
+    """Tasdiqlangan materialni qisman/to‘liq omborga qaytarish."""
+
+    lines: list[MaterialRequestLineIn] = Field(..., min_length=1)
+    notes: str | None = None
+
+
+class MaterialRequestLineOut(BaseModel):
+    id: int
+    item_id: int
+    item_name: str | None = None
+    item_unit: str | None = None
+    qty: Decimal
+    unit_price: Decimal
+    line_total: Decimal = Decimal("0")
+    returned_qty: Decimal = Decimal("0")
+    returnable_qty: Decimal = Decimal("0")
+
+
+class MaterialRequestOut(BaseModel):
+    id: int
+    order_id: int
+    order_number: str | None = None
+    client_name: str | None = None
+    client_phone: str | None = None
+    assigned_brigade_id: int | None = None
+    brigade_name: str | None = None
+    scheduled_start_date: date | None = None
+    target_completion_date: date | None = None
+    status: str
+    notes: str | None = None
+    receipt_number: str | None = None
+    created_at: datetime
+    confirmed_at: datetime | None = None
+    lines: list[MaterialRequestLineOut]
+    total_amount: Decimal = Decimal("0")
+    returned_amount: Decimal = Decimal("0")
+    order_total_amount: Decimal | None = None

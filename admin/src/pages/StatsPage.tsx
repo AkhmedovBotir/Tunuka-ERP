@@ -8,10 +8,10 @@ import { Card } from '../components/ui/Card'
 import { DataTable, DataTableBody, DataTableHead } from '../components/ui/DataTable'
 import { EmptyState } from '../components/ui/EmptyState'
 import { Input } from '../components/ui/Input'
+import { Modal } from '../components/ui/Modal'
 import { PageHeader } from '../components/ui/PageHeader'
 import { Select } from '../components/ui/Select'
 import { Spinner } from '../components/ui/Spinner'
-import { Tabs } from '../components/ui/Tabs'
 import { exportSheetsToExcel, exportTableToCsv } from '../utils/excelExport'
 import { formatDateTime, formatMoney, formatQty } from '../utils/format'
 import { ORDER_STATUS_LABELS } from '../utils/roles'
@@ -67,6 +67,15 @@ export function StatsPage() {
   const [paymentType, setPaymentType] = useState('')
   const [search, setSearch] = useState('')
   const [tab, setTab] = useState<'overview' | 'orders' | 'pos' | 'transactions'>('overview')
+  const [filterOpen, setFilterOpen] = useState(false)
+
+  const activeFilterCount = [
+    fromDate,
+    toDate,
+    orderStatus,
+    paymentType,
+    search.trim(),
+  ].filter(Boolean).length
 
   function applyPreset(next: QuickPreset) {
     setPreset(next)
@@ -296,146 +305,194 @@ export function StatsPage() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-4 sm:space-y-6">
       <PageHeader
         title="To'laqonli statistika"
         subtitle="Buyurtmalar, sotuv (POS), ombor, moliya va balans bo'yicha to'liq tahlil hamda Excel eksport."
         actions={
           <>
             <Button
+              variant={activeFilterCount > 0 ? 'primary' : 'secondary'}
+              onClick={() => setFilterOpen(true)}
+            >
+              <span>Filtr</span>
+              {activeFilterCount > 0 ? (
+                <span className="ml-0.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-white/25 px-1 text-[10px] font-bold">
+                  {activeFilterCount}
+                </span>
+              ) : null}
+            </Button>
+            <Button
               variant="secondary"
               disabled={!data}
               onClick={handleExportActiveCsv}
             >
-              CSV yuklab olish
+              <span className="sm:hidden">CSV</span>
+              <span className="hidden sm:inline">CSV yuklab olish</span>
             </Button>
             <Button disabled={!data} onClick={handleExportAllExcel}>
-              Excel yuklab olish (.xls)
+              <span className="sm:hidden">Excel</span>
+              <span className="hidden sm:inline">Excel yuklab olish (.xls)</span>
             </Button>
           </>
         }
       />
 
-      {/* Filter panel */}
-      <Card title="Filterlar">
-        <div className="space-y-4">
-          <div className="flex flex-wrap gap-2">
-            {(
-              [
-                ['all', 'Hammasi'],
-                ['today', 'Bugun'],
-                ['week', 'Oxirgi 7 kun'],
-                ['month', 'Oxirgi 30 kun'],
-                ['this_month', 'Shu oy'],
-              ] as Array<[QuickPreset, string]>
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => applyPreset(key)}
-                className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
-                  preset === key
-                    ? 'bg-[var(--color-accent)] text-white'
-                    : 'bg-stone-100 text-[var(--color-ink)] hover:bg-stone-200'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+      {/* Quick period switcher — wraps cleanly on mobile */}
+      <div className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-1.5 shadow-[0_1px_2px_rgba(1,43,96,0.03)]">
+        {(
+          [
+            ['all', 'Hammasi'],
+            ['today', 'Bugun'],
+            ['week', 'Oxirgi 7 kun'],
+            ['month', 'Oxirgi 30 kun'],
+            ['this_month', 'Shu oy'],
+          ] as Array<[QuickPreset, string]>
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            onClick={() => applyPreset(key)}
+            className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+              preset === key
+                ? 'bg-[var(--color-accent)] text-white shadow-xs'
+                : 'text-[var(--color-muted)] hover:bg-[var(--color-surface-muted)] hover:text-[var(--color-ink)]'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+        {activeFilterCount > 0 ? (
+          <button
+            type="button"
+            onClick={resetFilters}
+            className="ml-auto rounded-xl px-2.5 py-1.5 text-xs font-semibold text-[var(--color-danger)] transition hover:bg-red-50"
+          >
+            Tozalash
+          </button>
+        ) : null}
+      </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
-            <Input
-              type="date"
-              label="Boshlanish sanasi"
-              value={fromDate}
-              onChange={(e) => {
-                setPreset('custom')
-                setFromDate(e.target.value)
+      <Modal
+        open={filterOpen}
+        onClose={() => setFilterOpen(false)}
+        title="Statistika filtrlari"
+        size="md"
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                resetFilters()
+                setFilterOpen(false)
               }}
-            />
-            <Input
-              type="date"
-              label="Tugash sanasi"
-              value={toDate}
-              onChange={(e) => {
-                setPreset('custom')
-                setToDate(e.target.value)
-              }}
-            />
-            <Select
-              label="Buyurtma holati"
-              value={orderStatus}
-              onChange={(e) => setOrderStatus(e.target.value)}
             >
-              <option value="">Barchasi</option>
-              {Object.entries(ORDER_STATUS_LABELS).map(([k, v]) => (
-                <option key={k} value={k}>
-                  {v}
-                </option>
-              ))}
-            </Select>
-            <Select
-              label="POS to'lov usuli"
-              value={paymentType}
-              onChange={(e) => setPaymentType(e.target.value)}
-            >
-              <option value="">Barchasi</option>
-              <option value="cash">Naqd</option>
-              <option value="transfer">O&apos;tkazma</option>
-              <option value="nasiya">Nasiya</option>
-            </Select>
+              Tozalash
+            </Button>
+            <Button size="sm" onClick={() => setFilterOpen(false)}>
+              Qo‘llash
+            </Button>
+          </>
+        }
+      >
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <Input
+            type="date"
+            label="Boshlanish sanasi"
+            value={fromDate}
+            onChange={(e) => {
+              setPreset('custom')
+              setFromDate(e.target.value)
+            }}
+          />
+          <Input
+            type="date"
+            label="Tugash sanasi"
+            value={toDate}
+            onChange={(e) => {
+              setPreset('custom')
+              setToDate(e.target.value)
+            }}
+          />
+          <Select
+            label="Buyurtma holati"
+            value={orderStatus}
+            onChange={(e) => setOrderStatus(e.target.value)}
+          >
+            <option value="">Barchasi</option>
+            {Object.entries(ORDER_STATUS_LABELS).map(([k, v]) => (
+              <option key={k} value={k}>
+                {v}
+              </option>
+            ))}
+          </Select>
+          <Select
+            label="POS to'lov usuli"
+            value={paymentType}
+            onChange={(e) => setPaymentType(e.target.value)}
+          >
+            <option value="">Barchasi</option>
+            <option value="cash">Naqd</option>
+            <option value="transfer">O&apos;tkazma</option>
+            <option value="nasiya">Nasiya</option>
+          </Select>
+          <div className="sm:col-span-2">
             <Input
               label="Qidirish"
               placeholder="Mijoz, raqam, chek..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
-            <div className="flex items-end">
-              <Button
-                variant="secondary"
-                className="w-full"
-                onClick={resetFilters}
-              >
-                Tozalash
-              </Button>
-            </div>
           </div>
         </div>
-      </Card>
+      </Modal>
 
       {isLoading ? (
         <Spinner label="Statistika hisoblanmoqda..." />
       ) : error || !data ? (
-        <p className="text-sm text-[var(--color-danger)]">
-          {error ? extractErrorMessage(error) : "Ma'lumot topilmadi"}
-        </p>
+        <Card className="border-rose-200 bg-rose-50/50">
+          <p className="text-sm font-medium text-[var(--color-danger)]">
+            {error ? extractErrorMessage(error) : "Ma'lumot topilmadi"}
+          </p>
+        </Card>
       ) : (
         <>
-          <Tabs
-            active={tab}
-            onChange={(v) =>
-              setTab(v as 'overview' | 'orders' | 'pos' | 'transactions')
-            }
-            tabs={[
-              { id: 'overview', label: 'Umumiy tahlil' },
-              { id: 'orders', label: `Buyurtmalar (${filteredOrders.length})` },
-              { id: 'pos', label: `Sotuv POS (${filteredPos.length})` },
-              {
-                id: 'transactions',
-                label: `Harajat va Balans (${filteredTx.length})`,
-              },
-            ]}
-          />
+          <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-1 sm:inline-flex sm:w-auto sm:gap-1">
+            {(
+              [
+                { id: 'overview', label: 'Umumiy tahlil' },
+                { id: 'orders', label: `Buyurtmalar (${filteredOrders.length})` },
+                { id: 'pos', label: `Sotuv POS (${filteredPos.length})` },
+                {
+                  id: 'transactions',
+                  label: `Harajat (${filteredTx.length})`,
+                },
+              ] as const
+            ).map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setTab(t.id)}
+                className={`font-menu rounded-lg px-2.5 py-2 text-center text-xs transition sm:px-4 sm:text-sm ${
+                  tab === t.id
+                    ? 'bg-white text-[var(--color-primary)] shadow-[0_1px_3px_rgba(1,43,96,0.1)] ring-1 ring-black/5'
+                    : 'text-[var(--color-muted)] hover:text-[var(--color-ink)]'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
 
           {tab === 'overview' ? (
             <div className="space-y-6">
               {/* Top KPIs */}
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="grid grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-4">
                 <Card>
-                  <p className="text-xs text-[var(--color-muted)]">Joriy balans</p>
+                  <p className="text-[11px] font-medium text-[var(--color-muted)] sm:text-xs">Joriy balans</p>
                   <p
-                    className={`mt-1 text-2xl font-bold ${
+                    className={`font-display mt-1 whitespace-nowrap text-base font-bold tabular-nums sm:mt-1.5 sm:text-2xl ${
                       data.balance.current_balance >= 0
                         ? 'text-emerald-700'
                         : 'text-[var(--color-danger)]'
@@ -443,30 +500,34 @@ export function StatsPage() {
                   >
                     {formatMoney(data.balance.current_balance)}
                   </p>
-                  <p className="mt-1 text-xs text-[var(--color-muted)]">
+                  <p className="mt-1 text-[11px] text-[var(--color-muted)] sm:mt-1.5 sm:text-xs">
                     Barcha tushumlar − barcha chiqimlar
                   </p>
                 </Card>
 
                 <Card>
-                  <p className="text-xs text-[var(--color-muted)]">
+                  <p className="text-[11px] font-medium text-[var(--color-muted)] sm:text-xs">
                     Buyurtmalar ({data.summary.orders_count} ta)
                   </p>
-                  <p className="mt-1 text-2xl font-bold text-[var(--color-ink)]">
+                  <p className="font-display mt-1 whitespace-nowrap text-base font-bold tabular-nums text-[var(--color-primary)] sm:mt-1.5 sm:text-2xl">
                     {formatMoney(data.summary.orders_total)}
                   </p>
-                  <p className="mt-1 text-xs text-[var(--color-muted)]">
-                    Tushgan: {formatMoney(data.summary.orders_paid)} · Qarz:{' '}
-                    {formatMoney(data.summary.orders_debt)}
+                  <p className="mt-1 flex flex-wrap gap-x-2 gap-y-0.5 text-[11px] text-[var(--color-muted)] sm:mt-1.5 sm:text-xs">
+                    <span className="whitespace-nowrap">
+                      Tushgan: {formatMoney(data.summary.orders_paid)}
+                    </span>
+                    <span className="whitespace-nowrap">
+                      Qarz: {formatMoney(data.summary.orders_debt)}
+                    </span>
                   </p>
                 </Card>
 
                 <Card>
-                  <p className="text-xs text-[var(--color-muted)]">
+                  <p className="text-[11px] font-medium text-[var(--color-muted)] sm:text-xs">
                     Buyurtmalardan sof foyda
                   </p>
                   <p
-                    className={`mt-1 text-2xl font-bold ${
+                    className={`font-display mt-1 whitespace-nowrap text-base font-bold tabular-nums sm:mt-1.5 sm:text-2xl ${
                       data.summary.orders_surplus >= 0
                         ? 'text-emerald-700'
                         : 'text-rose-700'
@@ -474,27 +535,35 @@ export function StatsPage() {
                   >
                     {formatMoney(data.summary.orders_surplus)}
                   </p>
-                  <p className="mt-1 text-xs text-[var(--color-muted)]">
-                    Ombor: {formatMoney(data.summary.orders_warehouse_cost)} ·
-                    Boshqa: {formatMoney(data.summary.orders_manual_expenses)}
+                  <p className="mt-1 flex flex-wrap gap-x-2 gap-y-0.5 text-[11px] text-[var(--color-muted)] sm:mt-1.5 sm:text-xs">
+                    <span className="whitespace-nowrap">
+                      Ombor: {formatMoney(data.summary.orders_warehouse_cost)}
+                    </span>
+                    <span className="whitespace-nowrap">
+                      Boshqa: {formatMoney(data.summary.orders_manual_expenses)}
+                    </span>
                   </p>
                 </Card>
 
                 <Card>
-                  <p className="text-xs text-[var(--color-muted)]">
+                  <p className="text-[11px] font-medium text-[var(--color-muted)] sm:text-xs">
                     Sotuv POS ({data.summary.pos_count} ta)
                   </p>
-                  <p className="mt-1 text-2xl font-bold text-sky-700">
+                  <p className="font-display mt-1 whitespace-nowrap text-base font-bold tabular-nums text-sky-700 sm:mt-1.5 sm:text-2xl">
                     {formatMoney(data.summary.pos_total)}
                   </p>
-                  <p className="mt-1 text-xs text-[var(--color-muted)]">
-                    To&apos;landi: {formatMoney(data.summary.pos_paid)} · Nasiya:{' '}
-                    {formatMoney(data.summary.pos_debt)}
+                  <p className="mt-1 flex flex-wrap gap-x-2 gap-y-0.5 text-[11px] text-[var(--color-muted)] sm:mt-1.5 sm:text-xs">
+                    <span className="whitespace-nowrap">
+                      To&apos;landi: {formatMoney(data.summary.pos_paid)}
+                    </span>
+                    <span className="whitespace-nowrap">
+                      Nasiya: {formatMoney(data.summary.pos_debt)}
+                    </span>
                   </p>
                 </Card>
               </div>
 
-              <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
+              <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-5">
                 <Card>
                   <p className="text-xs text-[var(--color-muted)]">Omborga kirim</p>
                   <p className="mt-1 text-lg font-bold">
@@ -536,35 +605,35 @@ export function StatsPage() {
               </div>
 
               <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-                <Card title="Buyurtmalar holat bo'yicha">
+                <Card title="Buyurtmalar holat bo'yicha" flushTable>
                   {data.orders_by_status.length === 0 ? (
                     <EmptyState title="Buyurtmalar yo'q" />
                   ) : (
-                    <DataTable>
+                    <DataTable className="min-w-0">
                       <DataTableHead>
                         <tr>
-                          <th className="px-3 py-2">Holat</th>
-                          <th className="px-3 py-2">Soni</th>
-                          <th className="px-3 py-2">Jami</th>
-                          <th className="px-3 py-2">Qarz</th>
+                          <th className="px-3 py-2.5">Holat</th>
+                          <th className="px-3 py-2.5">Soni</th>
+                          <th className="px-3 py-2.5 text-right">Jami</th>
+                          <th className="px-3 py-2.5 text-right">Qarz</th>
                         </tr>
                       </DataTableHead>
                       <DataTableBody>
                         {data.orders_by_status.map((s) => (
                           <tr key={s.status}>
-                            <td className="px-3 py-2">
+                            <td className="px-3 py-2.5">
                               <Badge tone="info">
                                 {ORDER_STATUS_LABELS[s.status as OrderStatus] ??
                                   s.status}
                               </Badge>
                             </td>
-                            <td className="px-3 py-2 font-semibold">
+                            <td className="px-3 py-2.5 font-semibold">
                               {s.count}
                             </td>
-                            <td className="px-3 py-2">
+                            <td className="px-3 py-2.5 text-right whitespace-nowrap">
                               {formatMoney(s.total_amount)}
                             </td>
-                            <td className="px-3 py-2 text-amber-700">
+                            <td className="px-3 py-2.5 text-right whitespace-nowrap text-amber-700">
                               {formatMoney(s.debt_amount)}
                             </td>
                           </tr>
@@ -574,28 +643,28 @@ export function StatsPage() {
                   )}
                 </Card>
 
-                <Card title="Eng ko'p chiqqan mahsulotlar (Top 10)">
+                <Card title="Eng ko'p chiqqan mahsulotlar (Top 10)" flushTable>
                   {data.top_items.length === 0 ? (
                     <EmptyState title="Ma'lumot yo'q" />
                   ) : (
-                    <DataTable>
+                    <DataTable className="min-w-0">
                       <DataTableHead>
                         <tr>
-                          <th className="px-3 py-2">Mahsulot</th>
-                          <th className="px-3 py-2">Miqdor</th>
-                          <th className="px-3 py-2 text-right">Summa</th>
+                          <th className="px-3 py-2.5">Mahsulot</th>
+                          <th className="px-3 py-2.5">Miqdor</th>
+                          <th className="px-3 py-2.5 text-right">Summa</th>
                         </tr>
                       </DataTableHead>
                       <DataTableBody>
                         {data.top_items.map((item) => (
                           <tr key={item.item_name}>
-                            <td className="px-3 py-2 font-medium">
+                            <td className="px-3 py-2.5 font-medium">
                               {item.item_name}
                             </td>
-                            <td className="px-3 py-2">
+                            <td className="px-3 py-2.5 whitespace-nowrap">
                               {formatQty(item.total_qty, item.unit)}
                             </td>
-                            <td className="px-3 py-2 text-right font-semibold">
+                            <td className="px-3 py-2.5 text-right font-semibold whitespace-nowrap">
                               {formatMoney(item.total_amount)}
                             </td>
                           </tr>

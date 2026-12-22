@@ -30,11 +30,17 @@ export function ConfirmModal({
       size="sm"
       footer={
         <>
-          <Button variant="secondary" onClick={onClose} disabled={loading}>
+          <Button
+            variant="secondary"
+            className="w-full sm:w-auto"
+            onClick={onClose}
+            disabled={loading}
+          >
             {cancelLabel}
           </Button>
           <Button
             variant={dangerous ? 'danger' : 'primary'}
+            className="w-full sm:w-auto"
             loading={loading}
             onClick={onConfirm}
           >

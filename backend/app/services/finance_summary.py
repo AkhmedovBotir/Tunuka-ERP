@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 UTC = timezone.utc
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.client import Client
@@ -13,6 +13,25 @@ from app.models.payment import Payment
 from app.models.warehouse import StockMovement, WarehouseItem
 
 ZERO = Decimal("0")
+
+# Chiqim − qaytarish (ombor harajati net)
+_NET_WH_AMOUNT = func.coalesce(
+    func.sum(
+        case(
+            (
+                StockMovement.movement_type == "out_order",
+                StockMovement.total_amount,
+            ),
+            (
+                StockMovement.movement_type == "in_order_return",
+                -StockMovement.total_amount,
+            ),
+            else_=0,
+        )
+    ),
+    0,
+)
+_WH_TYPES = ("out_order", "in_order_return")
 
 
 def _period_start(period: str) -> datetime | None:
@@ -41,8 +60,8 @@ async def compute_balance(db: AsyncSession) -> dict[str, Decimal]:
 
     orders_wh_cost = (
         await db.execute(
-            select(func.coalesce(func.sum(StockMovement.total_amount), 0)).where(
-                StockMovement.movement_type == "out_order",
+            select(_NET_WH_AMOUNT).where(
+                StockMovement.movement_type.in_(_WH_TYPES),
                 StockMovement.order_id.is_not(None),
             )
         )
@@ -87,7 +106,7 @@ async def compute_balance(db: AsyncSession) -> dict[str, Decimal]:
     pos_paid_d = Decimal(str(pos_paid or 0))
     manual_in_d = Decimal(str(manual_in or 0))
     manual_out_d = Decimal(str(manual_out or 0))
-    current_balance = orders_surplus + pos_paid_d + manual_in_d - manual_out_d
+    current_balance = (orders_paid_d - orders_exp_d) + pos_paid_d + manual_in_d - manual_out_d
 
     return {
         "orders_paid_total": orders_paid_d,
@@ -128,7 +147,7 @@ async def get_order_finance_detail(db: AsyncSession, order_id: int) -> dict | No
             .join(WarehouseItem, WarehouseItem.id == StockMovement.item_id)
             .where(
                 StockMovement.order_id == order_id,
-                StockMovement.movement_type == "out_order",
+                StockMovement.movement_type.in_(_WH_TYPES),
             )
             .order_by(StockMovement.created_at.desc(), StockMovement.id.desc())
         )
@@ -151,6 +170,7 @@ async def get_order_finance_detail(db: AsyncSession, order_id: int) -> dict | No
             "id": m.id,
             "item_name": str(item_name),
             "unit": str(unit),
+            "movement_type": m.movement_type,
             "total_qty": m.total_qty,
             "unit_price": m.unit_price,
             "total_amount": m.total_amount,
@@ -159,7 +179,15 @@ async def get_order_finance_detail(db: AsyncSession, order_id: int) -> dict | No
         }
         for m, item_name, unit in wh_rows
     ]
-    warehouse_total = sum((i["total_amount"] for i in warehouse_items), ZERO)
+    warehouse_total = sum(
+        (
+            i["total_amount"]
+            if i["movement_type"] == "out_order"
+            else -i["total_amount"]
+            for i in warehouse_items
+        ),
+        ZERO,
+    )
 
     expenses = [
         {
@@ -222,8 +250,8 @@ async def get_finance_stats(db: AsyncSession, period: str = "all") -> dict:
         ord_q = ord_q.where(Order.created_at >= since)
     ord_count, ord_total, ord_paid, ord_debt = (await db.execute(ord_q)).one()
 
-    wh_q = select(func.coalesce(func.sum(StockMovement.total_amount), 0)).where(
-        StockMovement.movement_type == "out_order",
+    wh_q = select(_NET_WH_AMOUNT).where(
+        StockMovement.movement_type.in_(_WH_TYPES),
         StockMovement.order_id.is_not(None),
     )
     if since:
@@ -321,10 +349,10 @@ async def get_orders_and_pos_summary(db: AsyncSession) -> dict:
         await db.execute(
             select(
                 StockMovement.order_id,
-                func.coalesce(func.sum(StockMovement.total_amount), 0),
+                _NET_WH_AMOUNT,
             )
             .where(
-                StockMovement.movement_type == "out_order",
+                StockMovement.movement_type.in_(_WH_TYPES),
                 StockMovement.order_id.is_not(None),
             )
             .group_by(StockMovement.order_id)

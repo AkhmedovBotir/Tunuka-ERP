@@ -216,6 +216,8 @@ async def seed() -> None:
             "company_address": "Toshkent",
             "footer_note": "",
             "tunika_meter_m": "1.25",
+            "receipt_width_mm": "58",
+            "printer_name": "",
         }
         for key, value in company_defaults.items():
             result = await session.execute(select(CompanySetting).where(CompanySetting.key == key))

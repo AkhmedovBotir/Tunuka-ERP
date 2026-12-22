@@ -31,7 +31,7 @@ export function IconButton({
       type={type}
       title={label}
       aria-label={label}
-      className={`inline-flex size-8 items-center justify-center rounded-lg border border-transparent transition disabled:cursor-not-allowed disabled:opacity-50 ${tones[tone]} ${className}`}
+      className={`inline-flex size-9 items-center justify-center rounded-lg border border-transparent transition disabled:cursor-not-allowed disabled:opacity-50 sm:size-8 ${tones[tone]} ${className}`}
       {...props}
     >
       {children}
@@ -41,6 +41,8 @@ export function IconButton({
 
 export function RowActions({ children }: { children: ReactNode }) {
   return (
-    <div className="flex items-center justify-end gap-0.5">{children}</div>
+    <div className="flex flex-wrap items-center justify-end gap-0.5">
+      {children}
+    </div>
   )
 }

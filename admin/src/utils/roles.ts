@@ -139,23 +139,18 @@ export const NAV_GROUPS: NavGroup[] = [
         roles: ['admin', 'warehouse'],
       },
       {
-        to: '/warehouse/order-out',
-        label: 'Buyurtma chiqimi',
+        to: '/warehouse/suppliers',
+        label: 'Yetkazib beruvchilar',
         roles: ['admin', 'warehouse'],
       },
       {
-        to: '/warehouse/pos',
+        to: '/warehouse/sell',
         label: 'Sotuv',
         roles: ['admin', 'warehouse'],
       },
       {
         to: '/warehouse/nasiya',
         label: 'Nasiya',
-        roles: ['admin', 'warehouse'],
-      },
-      {
-        to: '/warehouse/journal',
-        label: 'Harakat jurnali',
         roles: ['admin', 'warehouse'],
       },
       {
@@ -166,11 +161,40 @@ export const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
-    id: 'brigades',
-    label: 'Brigadalar',
+    id: 'team',
+    label: 'Brigada va Xodimlar',
     icon: 'brigades',
     roles: ['admin'],
-    to: '/brigades',
+    children: [
+      {
+        to: '/brigades',
+        label: 'Brigadalar',
+        roles: ['admin'],
+      },
+      {
+        to: '/staff',
+        label: 'Xodimlar',
+        roles: ['admin'],
+      },
+    ],
+  },
+  {
+    id: 'leads',
+    label: 'Leadlar',
+    icon: 'orders',
+    roles: ['admin'],
+    children: [
+      {
+        to: '/leads/site',
+        label: 'Saytdan',
+        roles: ['admin'],
+      },
+      {
+        to: '/leads/target',
+        label: 'Targetdan',
+        roles: ['admin'],
+      },
+    ],
   },
   {
     id: 'finance',
@@ -193,6 +217,11 @@ export const NAV_GROUPS: NavGroup[] = [
         label: 'Kirim / Chiqim',
         roles: ['admin'],
       },
+      {
+        to: '/finance/settings',
+        label: 'Sozlamalar',
+        roles: ['admin'],
+      },
     ],
   },
   {
@@ -203,18 +232,32 @@ export const NAV_GROUPS: NavGroup[] = [
     to: '/stats',
   },
   {
-    id: 'staff',
-    label: 'Xodimlar',
-    icon: 'staff',
-    roles: ['admin'],
-    to: '/staff',
-  },
-  {
     id: 'settings',
     label: 'Sozlamalar',
     icon: 'settings',
     roles: ['admin'],
-    to: '/settings',
+    children: [
+      {
+        to: '/settings/general',
+        label: 'Umumiy & Chek',
+        roles: ['admin'],
+      },
+      {
+        to: '/settings/landing',
+        label: 'Landing / Sayt',
+        roles: ['admin'],
+      },
+      {
+        to: '/settings/system',
+        label: 'Printer & Tizim',
+        roles: ['admin'],
+      },
+      {
+        to: '/settings/api',
+        label: 'API kalitlari',
+        roles: ['admin'],
+      },
+    ],
   },
 ]
 
@@ -248,7 +291,8 @@ export function canAccessRoute(role: UserRole, path: string): boolean {
   const aliases: Record<string, string> = {
     '/warehouse': '/warehouse/stats',
     '/warehouse/items': '/warehouse/stock-in',
-    '/warehouse/sell': '/warehouse/pos',
+    '/warehouse/pos': '/warehouse/sell',
+    '/warehouse/order-out': '/warehouse/sell',
     '/warehouse/movement': '/warehouse/stock-in',
     '/orders': '/orders/clients',
     '/finance': '/finance/stats',

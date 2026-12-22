@@ -207,6 +207,27 @@ export function IconPay(props: IconProps) {
   )
 }
 
+export function IconCart(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <circle cx="9" cy="20" r="1.5" />
+      <circle cx="17" cy="20" r="1.5" />
+      <path d="M3 4h2l2.2 11h10.3l1.8-7H7.2" />
+      <path d="M7.2 8h11.5" />
+    </BaseIcon>
+  )
+}
+
+export function IconHistory(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M3 12a9 9 0 1 0 3-6.7" />
+      <path d="M3 4v5h5" />
+      <path d="M12 7v5l3 2" />
+    </BaseIcon>
+  )
+}
+
 export function IconSplit(props: IconProps) {
   return (
     <BaseIcon {...props}>
@@ -231,6 +252,15 @@ export function IconCheck(props: IconProps) {
   return (
     <BaseIcon {...props}>
       <path d="M5 12.5 10 17l9-10" />
+    </BaseIcon>
+  )
+}
+
+export function IconUndo(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M9 14 4 9l5-5" />
+      <path d="M4 9h11a5 5 0 0 1 0 10h-1" />
     </BaseIcon>
   )
 }

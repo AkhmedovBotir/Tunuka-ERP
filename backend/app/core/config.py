@@ -30,7 +30,11 @@ class Settings(BaseSettings):
     # Optional override; if empty, built from DB_* above
     database_url: str | None = None
 
-    cors_origins: list[str] = ["http://localhost:5173"]
+    # Must include the admin frontend origin(s), e.g. https://admin.milliycrm.uz
+    cors_origins: list[str] = [
+        "http://localhost:5173",
+        "https://admin.milliycrm.uz",
+    ]
 
     jwt_secret_key: str = "change-me-in-production-use-env-jwt-secret"
     jwt_algorithm: str = "HS256"

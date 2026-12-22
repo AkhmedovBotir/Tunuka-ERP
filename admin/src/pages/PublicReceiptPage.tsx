@@ -4,7 +4,7 @@ import { apiRequest, extractErrorMessage } from '../api/client'
 import { Badge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
 import { Spinner } from '../components/ui/Spinner'
-import { formatDateTime, formatMoney, formatQty } from '../utils/format'
+import { formatDate, formatDateTime, formatMoney, formatQty } from '../utils/format'
 
 interface PublicReceiptLine {
   name: string
@@ -12,6 +12,18 @@ interface PublicReceiptLine {
   unit: string
   unit_price: number
   total: number
+}
+
+interface PublicReceiptDebt {
+  id: number
+  order_id: number | null
+  order_number: string | null
+  original_amount: number
+  remaining_amount: number
+  due_date: string | null
+  notes: string | null
+  created_at: string
+  is_current: boolean
 }
 
 interface PublicReceipt {
@@ -29,8 +41,10 @@ interface PublicReceipt {
   total_amount: number
   paid_amount: number
   debt_amount: number
+  total_client_debt: number
   notes: string | null
   items: PublicReceiptLine[]
+  open_debts: PublicReceiptDebt[]
 }
 
 const PAYMENT_LABELS: Record<string, string> = {
@@ -174,7 +188,61 @@ export function PublicReceiptPage() {
                     {formatMoney(data.debt_amount)}
                   </Badge>
                 </div>
+                {data.total_client_debt > data.debt_amount ? (
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="text-[var(--color-muted)]">Jami qarz (boshqa buyurtmalar)</span>
+                    <Badge tone="danger">
+                      {formatMoney(data.total_client_debt)}
+                    </Badge>
+                  </div>
+                ) : null}
               </div>
+
+              {data.open_debts.length > 0 ? (
+                <div className="border-t border-dashed border-[var(--color-border)] pt-3">
+                  <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-[var(--color-muted)]">
+                    Qarzlar ro&apos;yxati
+                  </p>
+                  <ul className="space-y-2">
+                    {data.open_debts.map((debt) => (
+                      <li
+                        key={debt.id}
+                        className={`rounded-lg border px-3 py-2 text-sm ${
+                          debt.is_current
+                            ? 'border-[var(--color-accent)] bg-[var(--color-primary-soft)]'
+                            : 'border-[var(--color-border)] bg-[var(--color-surface-muted)]/50'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="font-medium text-[var(--color-ink)]">
+                              {debt.order_number ? `#${debt.order_number}` : 'Boshqa qarz'}
+                              {debt.is_current && (
+                                <Badge tone="info">
+                                  Hozirgi
+                                </Badge>
+                              )}
+                            </p>
+                            {debt.due_date ? (
+                              <p className="text-xs text-[var(--color-muted)]">
+                                Muddat: {formatDate(debt.due_date)}
+                              </p>
+                            ) : null}
+                          </div>
+                          <div className="text-right">
+                            <p className="font-semibold text-[var(--color-ink)]">
+                              {formatMoney(debt.remaining_amount)}
+                            </p>
+                            <p className="text-xs text-[var(--color-muted)]">
+                              Jami: {formatMoney(debt.original_amount)}
+                            </p>
+                          </div>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
 
               {data.footer_note ? (
                 <p className="border-t border-dashed border-[var(--color-border)] pt-3 text-center text-xs text-[var(--color-muted)]">

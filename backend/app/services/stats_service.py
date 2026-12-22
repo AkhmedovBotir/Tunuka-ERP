@@ -1,7 +1,7 @@
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.brigade import Brigade
@@ -12,6 +12,24 @@ from app.models.warehouse import StockMovement, WarehouseItem
 from app.services.finance_summary import compute_balance
 
 ZERO = Decimal("0")
+
+_NET_WH_AMOUNT = func.coalesce(
+    func.sum(
+        case(
+            (
+                StockMovement.movement_type == "out_order",
+                StockMovement.total_amount,
+            ),
+            (
+                StockMovement.movement_type == "in_order_return",
+                -StockMovement.total_amount,
+            ),
+            else_=0,
+        )
+    ),
+    0,
+)
+_WH_TYPES = ("out_order", "in_order_return")
 
 
 async def get_full_statistics(
@@ -36,7 +54,7 @@ async def get_full_statistics(
             await db.execute(
                 select(func.count(WarehouseItem.id)).where(
                     WarehouseItem.is_active.is_(True),
-                    WarehouseItem.quantity <= WarehouseItem.min_stock_alert,
+                    WarehouseItem.stock_qty <= WarehouseItem.min_stock_alert,
                 )
             )
         ).scalar_one()
@@ -67,10 +85,10 @@ async def get_full_statistics(
             await db.execute(
                 select(
                     StockMovement.order_id,
-                    func.coalesce(func.sum(StockMovement.total_amount), 0),
+                    _NET_WH_AMOUNT,
                 )
                 .where(
-                    StockMovement.movement_type == "out_order",
+                    StockMovement.movement_type.in_(_WH_TYPES),
                     StockMovement.order_id.in_(order_ids),
                 )
                 .group_by(StockMovement.order_id)

@@ -8,6 +8,9 @@ import { Badge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
 import { Card } from '../components/ui/Card'
 import { ConfirmModal } from '../components/ui/ConfirmModal'
+import { EmptyState } from '../components/ui/EmptyState'
+import { ExportButton } from '../components/ui/ExportButton'
+import { FilterTh } from '../components/ui/FilterTh'
 import { IconButton, RowActions } from '../components/ui/IconButton'
 import {
   DataTable,
@@ -15,10 +18,13 @@ import {
   DataTableHead,
 } from '../components/ui/DataTable'
 import { Input } from '../components/ui/Input'
+import { PhoneInput } from '../components/ui/PhoneInput'
 import { Modal } from '../components/ui/Modal'
 import { PageHeader } from '../components/ui/PageHeader'
 import { Select } from '../components/ui/Select'
+import { SortTh } from '../components/ui/SortTh'
 import { Spinner } from '../components/ui/Spinner'
+import { useClientTable } from '../hooks/useClientTable'
 import {
   HIREABLE_ROLES,
   ROLE_DESCRIPTIONS,
@@ -65,7 +71,7 @@ export function StaffPage() {
     }
   }, [users])
 
-  const filtered = useMemo(() => {
+  const roleFiltered = useMemo(() => {
     const list = users ?? []
     if (roleFilter === 'all') return list
     return list.filter((u) => u.role === roleFilter)
@@ -75,6 +81,23 @@ export function StaffPage() {
     if (!id) return '—'
     return brigades?.find((b) => b.id === id)?.name ?? `#${id}`
   }
+
+  const table = useClientTable({
+    rows: roleFiltered,
+    filterFns: {
+      name: (u, v) => u.full_name.toLowerCase().includes(v.toLowerCase()),
+      phone: (u, v) => (u.phone || '').toLowerCase().includes(v.toLowerCase()),
+      username: (u, v) => u.username.toLowerCase().includes(v.toLowerCase()),
+      role: (u, v) =>
+        (ROLE_LABELS[u.role] || u.role).toLowerCase().includes(v.toLowerCase()),
+    },
+    sortFns: {
+      name: (a, b) => a.full_name.localeCompare(b.full_name),
+      phone: (a, b) => (a.phone || '').localeCompare(b.phone || ''),
+      username: (a, b) => a.username.localeCompare(b.username),
+      role: (a, b) => a.role.localeCompare(b.role),
+    },
+  })
 
   const toggleMut = useMutation({
     mutationFn: (u: User) => updateUser(u.id, { is_active: !u.is_active }),
@@ -91,16 +114,25 @@ export function StaffPage() {
   ]
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-4 sm:space-y-6">
       <PageHeader
         title="Xodimlar"
         subtitle="Rollar bo'yicha xodim yollash, login berish va faollikni boshqarish."
         actions={
-          <Button onClick={() => setHireOpen(true)}>+ Xodim yollash</Button>
+          <>
+            <ExportButton
+              path="/exports/staff.xlsx"
+              params={{
+                role: roleFilter === 'all' ? undefined : roleFilter,
+              }}
+              filename="xodimlar.xlsx"
+            />
+            <Button onClick={() => setHireOpen(true)}>+ Xodim yollash</Button>
+          </>
         }
       />
 
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3">
         {HIREABLE_ROLES.map((role) => (
           <button
             key={role}
@@ -108,68 +140,161 @@ export function StaffPage() {
             onClick={() => {
               setHireOpen(true)
             }}
-            className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 text-left transition hover:border-[var(--color-accent)] hover:shadow-sm"
+            className="flex flex-col justify-between rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-3 text-left shadow-[0_1px_2px_rgba(1,43,96,0.04)] transition hover:-translate-y-0.5 hover:border-[var(--color-accent)]/50 hover:shadow-md sm:p-4"
           >
-            <p className="font-display text-sm font-semibold text-[var(--color-ink)]">
-              {ROLE_LABELS[role]}
-            </p>
-            <p className="mt-1 text-xs text-[var(--color-muted)]">
-              {ROLE_DESCRIPTIONS[role]}
-            </p>
-            <p className="mt-3 text-2xl font-semibold text-[var(--color-accent)]">
-              {counts[role]}
-            </p>
-            <p className="text-xs text-[var(--color-muted)]">faol xodimlar</p>
+            <div>
+              <p className="font-display text-xs font-bold text-[var(--color-primary)] sm:text-sm">
+                {ROLE_LABELS[role]}
+              </p>
+              <p className="mt-1 hidden line-clamp-2 text-xs leading-relaxed text-[var(--color-muted)] sm:block">
+                {ROLE_DESCRIPTIONS[role]}
+              </p>
+            </div>
+            <div className="mt-2.5 flex items-baseline gap-1.5 sm:mt-4 sm:gap-2">
+              <p className="font-display text-xl font-bold tabular-nums text-[var(--color-accent)] sm:text-2xl">
+                {counts[role]}
+              </p>
+              <p className="text-[11px] text-[var(--color-muted)] sm:text-xs">
+                faol
+              </p>
+            </div>
           </button>
         ))}
-        <Card>
-          <p className="text-sm text-[var(--color-muted)]">Jami faol</p>
-          <p className="mt-2 font-display text-2xl font-semibold">
-            {counts.active}
-          </p>
-        </Card>
+        <div className="col-span-2 flex items-center justify-between gap-3 rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-3 shadow-[0_1px_2px_rgba(1,43,96,0.04)] sm:col-span-1 sm:flex-col sm:items-start sm:justify-between sm:p-4">
+          <div>
+            <p className="font-display text-xs font-bold text-[var(--color-primary)] sm:text-sm">
+              Jami faol xodimlar
+            </p>
+            <p className="mt-0.5 hidden text-xs leading-relaxed text-[var(--color-muted)] sm:mt-1 sm:block">
+              Tizimga kirish huquqiga ega barcha faol hisoblar
+            </p>
+          </div>
+          <div className="flex items-baseline gap-1.5 sm:mt-4 sm:gap-2">
+            <p className="font-display text-xl font-bold tabular-nums text-emerald-700 sm:text-2xl">
+              {counts.active}
+            </p>
+            <p className="text-xs text-[var(--color-muted)]">
+              / {counts.all} jami
+            </p>
+          </div>
+        </div>
       </div>
 
-      <div className="flex flex-wrap gap-2">
+      <div className="grid grid-cols-3 gap-1 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-1 sm:inline-flex sm:w-auto">
         {tabs.map((t) => (
-          <Button
+          <button
             key={t.id}
             type="button"
-            size="sm"
-            variant={roleFilter === t.id ? 'primary' : 'secondary'}
             onClick={() => setRoleFilter(t.id as 'all' | UserRole)}
+            className={`font-menu truncate rounded-lg px-2 py-1.5 text-center text-xs transition sm:px-3.5 sm:text-sm ${
+              roleFilter === t.id
+                ? 'bg-white text-[var(--color-primary)] shadow-[0_1px_3px_rgba(1,43,96,0.1)] ring-1 ring-black/5'
+                : 'text-[var(--color-muted)] hover:text-[var(--color-ink)]'
+            }`}
           >
             {t.label}
-          </Button>
+          </button>
         ))}
       </div>
 
-      <Card title="Xodimlar ro'yxati">
+      <Card title="Xodimlar ro'yxati" flushTable>
         {isLoading ? (
           <Spinner label="Xodimlar yuklanmoqda..." />
         ) : error ? (
           <p className="text-[var(--color-danger)]">
             {extractErrorMessage(error)}
           </p>
-        ) : filtered.length === 0 ? (
-          <p className="text-sm text-[var(--color-muted)]">
-            Bu rol bo&apos;yicha xodim yo&apos;q. Yollash tugmasidan boshlang.
-          </p>
+        ) : roleFiltered.length === 0 ? (
+          <EmptyState title="Bu rol bo‘yicha xodim yo‘q" />
+        ) : table.rows.length === 0 ? (
+          <EmptyState
+            title="Filter bo‘yicha topilmadi"
+            action={
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => table.clearFilters()}
+              >
+                Filtrni tozalash
+              </Button>
+            }
+          />
         ) : (
           <DataTable>
             <DataTableHead>
               <tr>
-                <th className="px-4 py-3">F.I.Sh.</th>
-                <th className="px-4 py-3">Telefon</th>
-                <th className="px-4 py-3">Login</th>
-                <th className="px-4 py-3">Rol</th>
+                <FilterTh
+                  label="F.I.Sh."
+                  active={!!table.filters.name}
+                  open={table.openFilter === 'name'}
+                  onToggle={() => table.toggleFilter('name')}
+                >
+                  <Input
+                    value={table.filters.name ?? ''}
+                    onChange={(e) => table.setFilter('name', e.target.value)}
+                    placeholder="Ism..."
+                  />
+                  <div className="mt-1">
+                    <SortTh
+                      label="Saralash"
+                      sortKey="name"
+                      activeKey={table.sortKey}
+                      dir={table.sortDir}
+                      onSort={table.onSort}
+                      inline
+                    />
+                  </div>
+                </FilterTh>
+                <FilterTh
+                  label="Telefon"
+                  active={!!table.filters.phone}
+                  open={table.openFilter === 'phone'}
+                  onToggle={() => table.toggleFilter('phone')}
+                >
+                  <Input
+                    value={table.filters.phone ?? ''}
+                    onChange={(e) => table.setFilter('phone', e.target.value)}
+                    placeholder="Telefon..."
+                  />
+                </FilterTh>
+                <FilterTh
+                  label="Login"
+                  active={!!table.filters.username}
+                  open={table.openFilter === 'username'}
+                  onToggle={() => table.toggleFilter('username')}
+                >
+                  <Input
+                    value={table.filters.username ?? ''}
+                    onChange={(e) =>
+                      table.setFilter('username', e.target.value)
+                    }
+                    placeholder="Login..."
+                  />
+                  <div className="mt-1">
+                    <SortTh
+                      label="Saralash"
+                      sortKey="username"
+                      activeKey={table.sortKey}
+                      dir={table.sortDir}
+                      onSort={table.onSort}
+                      inline
+                    />
+                  </div>
+                </FilterTh>
+                <SortTh
+                  label="Rol"
+                  sortKey="role"
+                  activeKey={table.sortKey}
+                  dir={table.sortDir}
+                  onSort={table.onSort}
+                />
                 <th className="px-4 py-3">Brigada</th>
                 <th className="px-4 py-3">Holat</th>
                 <th className="px-4 py-3 text-right">Amallar</th>
               </tr>
             </DataTableHead>
             <DataTableBody>
-              {filtered.map((u) => (
+              {table.rows.map((u) => (
                 <tr key={u.id}>
                   <td className="px-4 py-3 font-medium">{u.full_name}</td>
                   <td className="px-4 py-3">{u.phone || '—'}</td>
@@ -331,7 +456,7 @@ function HireStaffModal({
           <div
             key={n}
             className={`h-1.5 flex-1 rounded-full ${
-              step >= n ? 'bg-[var(--color-accent)]' : 'bg-stone-200'
+              step >= n ? 'bg-[var(--color-accent)]' : 'bg-[var(--color-border)]'
             }`}
           />
         ))}
@@ -343,7 +468,7 @@ function HireStaffModal({
       </p>
 
       {step === 1 && (
-        <div className="grid gap-3 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {HIREABLE_ROLES.map((role) => (
             <button
               key={role}
@@ -374,13 +499,12 @@ function HireStaffModal({
             onChange={(e) => setForm({ ...form, full_name: e.target.value })}
             required
           />
-          <Input
+          <PhoneInput
             label="Telefon"
             value={form.phone}
-            onChange={(e) => setForm({ ...form, phone: e.target.value })}
-            placeholder="+99890..."
+            onChange={(val) => setForm({ ...form, phone: val })}
           />
-          <div className="sm:col-span-2 rounded-lg bg-stone-50 px-3 py-2 text-sm text-[var(--color-muted)]">
+          <div className="sm:col-span-2 rounded-lg bg-[var(--color-surface-muted)] px-3 py-2 text-sm text-[var(--color-muted)]">
             Tanlangan rol:{' '}
             <span className="font-medium text-[var(--color-ink)]">
               {ROLE_LABELS[form.role]}
@@ -405,7 +529,7 @@ function HireStaffModal({
             onChange={(e) => setForm({ ...form, password: e.target.value })}
             required
           />
-          <div className="sm:col-span-2 rounded-lg border border-[var(--color-border)] bg-stone-50 p-3 text-sm">
+          <div className="sm:col-span-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3 text-sm">
             <p>
               <span className="text-[var(--color-muted)]">Xodim:</span>{' '}
               {form.full_name || '—'}
@@ -416,12 +540,6 @@ function HireStaffModal({
             </p>
           </div>
         </div>
-      )}
-
-      {error && (
-        <p className="mt-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-[var(--color-danger)]">
-          {error}
-        </p>
       )}
     </Modal>
   )
@@ -501,10 +619,10 @@ function EditStaffModal({
           value={form.full_name}
           onChange={(e) => setForm({ ...form, full_name: e.target.value })}
         />
-        <Input
+        <PhoneInput
           label="Telefon"
           value={form.phone}
-          onChange={(e) => setForm({ ...form, phone: e.target.value })}
+          onChange={(val) => setForm({ ...form, phone: val })}
         />
         {user?.role === 'brigadier' ? (
           <div className="sm:col-span-2 text-sm text-[var(--color-muted)]">
@@ -536,9 +654,6 @@ function EditStaffModal({
           onChange={(e) => setForm({ ...form, password: e.target.value })}
         />
       </div>
-      {error && (
-        <p className="mt-3 text-sm text-[var(--color-danger)]">{error}</p>
-      )}
     </Modal>
   )
 }

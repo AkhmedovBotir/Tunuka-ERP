@@ -25,7 +25,7 @@ async def get_current_user(
     except (TokenError, KeyError, ValueError):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Could not validate credentials",
+            detail="Avtorizatsiya ma'lumotlari noto'g'ri, qayta kiring",
         ) from None
 
     result = await db.execute(select(User).where(User.id == user_id))
@@ -33,7 +33,7 @@ async def get_current_user(
     if user is None or not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Inactive or missing user",
+            detail="Foydalanuvchi topilmadi yoki hisobi faol emas",
         )
     return user
 
@@ -51,7 +51,7 @@ def require_roles(*roles: Role):
         if role not in required:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Insufficient permissions",
+                detail="Bu bo'lim yoki amal uchun ruxsatingiz yetarli emas",
             )
         return user
 
@@ -64,7 +64,7 @@ def require_any_role(roles: set[Role]):
             return user
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Insufficient permissions",
+            detail="Bu bo'lim yoki amal uchun ruxsatingiz yetarli emas",
         )
 
     return _checker

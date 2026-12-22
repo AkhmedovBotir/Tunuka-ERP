@@ -21,9 +21,10 @@ export function PageHeader({
           </p>
         )}
       </div>
-      {actions ? (
-        <div className="flex flex-wrap items-center gap-2">{actions}</div>
-      ) : null}
+      <div className="page-actions flex min-w-0 flex-wrap items-center gap-2 sm:max-w-none sm:justify-end">
+        <span data-page-filter-slot="" className="contents" />
+        {actions}
+      </div>
     </div>
   )
 }

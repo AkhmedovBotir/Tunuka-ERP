@@ -9,7 +9,18 @@ export async function fetchBrigade(id: number): Promise<Brigade> {
   return apiRequest<Brigade>(`/brigades/${id}`)
 }
 
-export async function createBrigade(data: Partial<Brigade>): Promise<Brigade> {
+export async function createBrigade(data: {
+  name: string
+  leader_name?: string | null
+  phone?: string | null
+  notes?: string | null
+  is_active?: boolean
+  members?: Array<{
+    full_name: string
+    phone?: string | null
+    role_title?: string | null
+  }>
+}): Promise<Brigade> {
   return apiRequest<Brigade>('/brigades', { method: 'POST', body: data })
 }
 

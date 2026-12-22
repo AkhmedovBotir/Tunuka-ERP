@@ -17,12 +17,17 @@ import {
   DataTableBody,
   DataTableHead,
 } from '../components/ui/DataTable'
+import { EmptyState } from '../components/ui/EmptyState'
+import { ExportButton } from '../components/ui/ExportButton'
+import { FilterTh } from '../components/ui/FilterTh'
 import { IconButton, RowActions } from '../components/ui/IconButton'
 import { Input } from '../components/ui/Input'
 import { Modal } from '../components/ui/Modal'
 import { PageHeader } from '../components/ui/PageHeader'
 import { Select } from '../components/ui/Select'
+import { SortTh } from '../components/ui/SortTh'
 import { Spinner } from '../components/ui/Spinner'
+import { useClientTable } from '../hooks/useClientTable'
 import {
   normalizeWarehouseUnit,
   type WarehouseUnit,
@@ -77,21 +82,49 @@ export function ProductsPage() {
     categories?.find((c) => c.key === key)?.name ?? key
 
   const active = (data ?? []).filter((i) => i.is_active)
+  const table = useClientTable({
+    rows: active,
+    filterFns: {
+      name: (i, v) => i.name.toLowerCase().includes(v.toLowerCase()),
+      category: (i, v) =>
+        categoryName(i.category).toLowerCase().includes(v.toLowerCase()) ||
+        (i.category || '').toLowerCase().includes(v.toLowerCase()),
+      unit: (i, v) =>
+        UNIT_LABEL[normalizeWarehouseUnit(i.unit)]
+          .toLowerCase()
+          .includes(v.toLowerCase()),
+    },
+    sortFns: {
+      name: (a, b) => a.name.localeCompare(b.name),
+      category: (a, b) =>
+        categoryName(a.category).localeCompare(categoryName(b.category)),
+      unit: (a, b) =>
+        normalizeWarehouseUnit(a.unit).localeCompare(
+          normalizeWarehouseUnit(b.unit),
+        ),
+    },
+  })
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-4 sm:space-y-6">
       <PageHeader
         title="Mahsulotlar"
         subtitle="Katalog mahsulotlari: kategoriya, nom va birlik."
         actions={
-          <Button onClick={() => setCreateOpen(true)}>
-            <IconPlus size={16} />
-            Yangi mahsulot
-          </Button>
+          <>
+            <ExportButton
+              path="/exports/products.xlsx"
+              filename="mahsulotlar.xlsx"
+            />
+            <Button onClick={() => setCreateOpen(true)}>
+              <IconPlus size={16} />
+              Yangi mahsulot
+            </Button>
+          </>
         }
       />
 
-      <Card title="Mahsulotlar ro'yxati">
+      <Card title="Mahsulotlar ro'yxati" flushTable>
         {isLoading ? (
           <Spinner />
         ) : error ? (
@@ -99,21 +132,82 @@ export function ProductsPage() {
             {extractErrorMessage(error)}
           </p>
         ) : active.length === 0 ? (
-          <p className="text-sm text-[var(--color-muted)]">
-            Hali mahsulot yo&apos;q
-          </p>
+          <EmptyState title="Hali mahsulot yo‘q" />
+        ) : table.rows.length === 0 ? (
+          <EmptyState
+            title="Filter bo‘yicha topilmadi"
+            action={
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => table.clearFilters()}
+              >
+                Filtrni tozalash
+              </Button>
+            }
+          />
         ) : (
           <DataTable>
             <DataTableHead>
               <tr>
-                <th className="px-4 py-3">Nomi</th>
-                <th className="px-4 py-3">Kategoriya</th>
-                <th className="px-4 py-3">Birlik</th>
+                <FilterTh
+                  label="Nomi"
+                  active={!!table.filters.name}
+                  open={table.openFilter === 'name'}
+                  onToggle={() => table.toggleFilter('name')}
+                >
+                  <Input
+                    value={table.filters.name ?? ''}
+                    onChange={(e) => table.setFilter('name', e.target.value)}
+                    placeholder="Nomi..."
+                  />
+                  <div className="mt-1">
+                    <SortTh
+                      label="Saralash"
+                      sortKey="name"
+                      activeKey={table.sortKey}
+                      dir={table.sortDir}
+                      onSort={table.onSort}
+                      inline
+                    />
+                  </div>
+                </FilterTh>
+                <FilterTh
+                  label="Kategoriya"
+                  active={!!table.filters.category}
+                  open={table.openFilter === 'category'}
+                  onToggle={() => table.toggleFilter('category')}
+                >
+                  <Input
+                    value={table.filters.category ?? ''}
+                    onChange={(e) =>
+                      table.setFilter('category', e.target.value)
+                    }
+                    placeholder="Kategoriya..."
+                  />
+                  <div className="mt-1">
+                    <SortTh
+                      label="Saralash"
+                      sortKey="category"
+                      activeKey={table.sortKey}
+                      dir={table.sortDir}
+                      onSort={table.onSort}
+                      inline
+                    />
+                  </div>
+                </FilterTh>
+                <SortTh
+                  label="Birlik"
+                  sortKey="unit"
+                  activeKey={table.sortKey}
+                  dir={table.sortDir}
+                  onSort={table.onSort}
+                />
                 <th className="px-4 py-3 text-right">Amallar</th>
               </tr>
             </DataTableHead>
             <DataTableBody>
-              {active.map((item) => (
+              {table.rows.map((item) => (
                 <tr key={item.id}>
                   <td className="px-4 py-3 font-medium">{item.name}</td>
                   <td className="px-4 py-3">{categoryName(item.category)}</td>
@@ -326,9 +420,6 @@ function ProductFormModal({
           <p className="text-sm text-amber-800">
             Avval Katalog → Kategoriyalar bo&apos;limida kategoriya yarating.
           </p>
-        )}
-        {error && (
-          <p className="text-sm text-[var(--color-danger)]">{error}</p>
         )}
       </form>
     </Modal>

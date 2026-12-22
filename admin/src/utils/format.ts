@@ -77,3 +77,26 @@ export function formatQty(
       : formatGroupedNumber(n, 2)
   return unit ? `${text} ${unit}` : text
 }
+
+/**
+ * Input maydoni uchun: "16.0000" / 16.0 → "16", "1.5000" → "1.5"
+ * (ortiqcha nol UI ni chalkashtirib, tasdiq xatosiga olib kelmasin)
+ */
+export function qtyInputValue(
+  raw: number | string | null | undefined,
+): string {
+  if (raw == null || raw === '') return ''
+  const cleaned = String(raw).replace(/\s/g, '').replace(',', '.')
+  const n = Number(cleaned)
+  if (!Number.isFinite(n)) return cleaned
+  // Numeric(18,4) dan kelgan 16.0000 → 16
+  return String(Number(n.toFixed(4)))
+}
+
+/** Formadan miqdor o‘qish: "16,5" / "16.0000" → number */
+export function parseQtyInput(raw: string | number | null | undefined): number {
+  if (raw == null || raw === '') return 0
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : 0
+  const n = Number(String(raw).replace(/\s/g, '').replace(',', '.'))
+  return Number.isFinite(n) ? n : 0
+}

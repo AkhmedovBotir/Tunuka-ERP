@@ -21,15 +21,20 @@ import {
 import { Card } from '../components/ui/Card'
 import { Spinner } from '../components/ui/Spinner'
 import { Button } from '../components/ui/Button'
+import { ExportButton } from '../components/ui/ExportButton'
+import { FilterTh } from '../components/ui/FilterTh'
 import { IconButton, RowActions } from '../components/ui/IconButton'
 import { Input } from '../components/ui/Input'
+import { PhoneInput } from '../components/ui/PhoneInput'
 import { Badge } from '../components/ui/Badge'
 import { Modal } from '../components/ui/Modal'
 import { ConfirmModal } from '../components/ui/ConfirmModal'
 import { EmptyState } from '../components/ui/EmptyState'
 import { PageHeader } from '../components/ui/PageHeader'
 import { DataTable, DataTableBody, DataTableHead } from '../components/ui/DataTable'
+import { SortTh } from '../components/ui/SortTh'
 import { extractErrorMessage } from '../api/client'
+import { useClientTable } from '../hooks/useClientTable'
 import { formatDate, formatMoney, formatQty } from '../utils/format'
 import { brigadeAvailabilityLabel } from '../utils/brigade'
 import type { Brigade, BrigadeMember } from '../types'
@@ -56,17 +61,41 @@ export function BrigadesPage() {
     queryFn: fetchBrigades,
   })
 
-  const brigades = data ?? []
+  const table = useClientTable({
+    rows: data ?? [],
+    filterFns: {
+      name: (b, v) => b.name.toLowerCase().includes(v.toLowerCase()),
+      phone: (b, v) => (b.phone || '').toLowerCase().includes(v.toLowerCase()),
+      leader: (b, v) =>
+        (b.leader_name || '').toLowerCase().includes(v.toLowerCase()),
+    },
+    sortFns: {
+      name: (a, b) => a.name.localeCompare(b.name),
+      phone: (a, b) => (a.phone || '').localeCompare(b.phone || ''),
+      orders: (a, b) =>
+        (a.active_orders_count ?? 0) - (b.active_orders_count ?? 0),
+      members: (a, b) =>
+        (a.members?.length ?? 0) - (b.members?.length ?? 0),
+    },
+  })
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-4 sm:space-y-6">
       <PageHeader
         title="Brigadalar"
         subtitle="Jamoalar, xodimlar va KPI ko'rsatkichlari."
         actions={
-          user?.role === 'admin' ? (
-            <Button onClick={() => setCreateOpen(true)}>+ Yangi brigada</Button>
-          ) : undefined
+          <div className="flex flex-wrap items-center gap-2">
+            <ExportButton
+              path="/exports/brigades.xlsx"
+              filename="brigadalar.xlsx"
+            />
+            {user?.role === 'admin' ? (
+              <Button onClick={() => setCreateOpen(true)}>
+                + Yangi brigada
+              </Button>
+            ) : null}
+          </div>
         }
       />
 
@@ -76,24 +105,96 @@ export function BrigadesPage() {
         <Card>
           <p className="text-[var(--color-danger)]">{extractErrorMessage(error)}</p>
         </Card>
-      ) : brigades.length === 0 ? (
+      ) : (data ?? []).length === 0 ? (
         <EmptyState title="Brigadalar topilmadi" />
+      ) : table.rows.length === 0 ? (
+        <EmptyState
+          title="Filter bo‘yicha topilmadi"
+          action={
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => table.clearFilters()}
+            >
+              Filtrni tozalash
+            </Button>
+          }
+        />
       ) : (
-        <Card title="Brigadalar ro'yxati">
+        <Card title="Brigadalar ro'yxati" flushTable>
           <DataTable>
             <DataTableHead>
               <tr>
-                <th className="px-4 py-3">Nomi</th>
-                <th className="px-4 py-3">Rahbar</th>
-                <th className="px-4 py-3">Telefon</th>
-                <th className="px-4 py-3">Buyurtmalar</th>
+                <FilterTh
+                  label="Nomi"
+                  active={!!table.filters.name}
+                  open={table.openFilter === 'name'}
+                  onToggle={() => table.toggleFilter('name')}
+                >
+                  <Input
+                    value={table.filters.name ?? ''}
+                    onChange={(e) => table.setFilter('name', e.target.value)}
+                    placeholder="Nomi..."
+                  />
+                  <div className="mt-1">
+                    <SortTh
+                      label="Saralash"
+                      sortKey="name"
+                      activeKey={table.sortKey}
+                      dir={table.sortDir}
+                      onSort={table.onSort}
+                    inline={true}
+                    />
+                  </div>
+                </FilterTh>
+                <FilterTh
+                  label="Rahbar"
+                  active={!!table.filters.leader}
+                  open={table.openFilter === 'leader'}
+                  onToggle={() => table.toggleFilter('leader')}
+                >
+                  <Input
+                    value={table.filters.leader ?? ''}
+                    onChange={(e) => table.setFilter('leader', e.target.value)}
+                    placeholder="Rahbar..."
+                  />
+                </FilterTh>
+                <FilterTh
+                  label="Telefon"
+                  active={!!table.filters.phone}
+                  open={table.openFilter === 'phone'}
+                  onToggle={() => table.toggleFilter('phone')}
+                >
+                  <Input
+                    value={table.filters.phone ?? ''}
+                    onChange={(e) => table.setFilter('phone', e.target.value)}
+                    placeholder="Telefon..."
+                  />
+                  <div className="mt-1">
+                    <SortTh
+                      label="Saralash"
+                      sortKey="phone"
+                      activeKey={table.sortKey}
+                      dir={table.sortDir}
+                      onSort={table.onSort}
+                    inline={true}
+                    />
+                  </div>
+                </FilterTh>
+                <SortTh
+                  label="Buyurtmalar"
+                  sortKey="orders"
+                  activeKey={table.sortKey}
+                  dir={table.sortDir}
+                  onSort={table.onSort}
+                />
                 <th className="px-4 py-3">Bandlik</th>
                 <th className="px-4 py-3">Holat</th>
                 <th className="px-4 py-3 text-right">Amallar</th>
               </tr>
             </DataTableHead>
             <DataTableBody>
-              {brigades.map((b) => (
+              {table.rows.map((b) => (
                 <tr key={b.id}>
                   <td className="px-4 py-3 font-medium">{b.name}</td>
                   <td className="px-4 py-3">{b.leader_name}</td>
@@ -175,7 +276,7 @@ export function BrigadesPage() {
         }
       />
       <BrigadeDetailModal
-        brigade={brigades.find((b) => b.id === detailId) ?? null}
+        brigade={(data ?? []).find((b) => b.id === detailId) ?? null}
         onClose={() => setDetailId(null)}
       />
     </div>
@@ -221,24 +322,24 @@ function BrigadeDetailModal({
           {isLoading ? (
             <Spinner />
           ) : kpi ? (
-            <dl className="grid grid-cols-2 gap-3 text-sm">
-              <div className="rounded-lg border border-[var(--color-border)] bg-stone-50/80 p-3">
+            <dl className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
+              <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3">
                 <dt className="text-[var(--color-muted)]">Yakunlangan</dt>
                 <dd className="mt-1 font-semibold">{kpi.completed_orders} ta</dd>
               </div>
-              <div className="rounded-lg border border-[var(--color-border)] bg-stone-50/80 p-3">
+              <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3">
                 <dt className="text-[var(--color-muted)]">Maydon</dt>
                 <dd className="mt-1 font-semibold">
                   {formatQty(kpi.total_area_m2, 'm²')}
                 </dd>
               </div>
               {showRevenue && (
-                <div className="rounded-lg border border-[var(--color-border)] bg-stone-50/80 p-3">
+                <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3">
                   <dt className="text-[var(--color-muted)]">Tushum</dt>
                   <dd className="mt-1 font-semibold">{formatMoney(kpi.revenue)}</dd>
                 </div>
               )}
-              <div className="rounded-lg border border-[var(--color-border)] bg-stone-50/80 p-3">
+              <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3">
                 <dt className="text-[var(--color-muted)]">Shikoyatlar</dt>
                 <dd className="mt-1 font-semibold">{kpi.issues_count}</dd>
               </div>
@@ -405,10 +506,10 @@ function AddMemberModal({
           onChange={(e) => setForm({ ...form, full_name: e.target.value })}
           required
         />
-        <Input
+        <PhoneInput
           label="Telefon"
           value={form.phone}
-          onChange={(e) => setForm({ ...form, phone: e.target.value })}
+          onChange={(val) => setForm({ ...form, phone: val })}
         />
         <Input
           label="Lavozim"
@@ -493,10 +594,10 @@ function EditMemberModal({
           onChange={(e) => setForm({ ...form, full_name: e.target.value })}
           required
         />
-        <Input
+        <PhoneInput
           label="Telefon"
           value={form.phone}
-          onChange={(e) => setForm({ ...form, phone: e.target.value })}
+          onChange={(val) => setForm({ ...form, phone: val })}
         />
         <Input
           label="Lavozim"
@@ -640,10 +741,10 @@ function EditBrigadeModal({
           }
           required
         />
-        <Input
+        <PhoneInput
           label="Telefon"
           value={form.phone}
-          onChange={(e) => setForm({ ...form, phone: e.target.value })}
+          onChange={(val) => setForm({ ...form, phone: val })}
         />
         <Input
           label="Izoh"
@@ -670,6 +771,13 @@ function EditBrigadeModal({
   )
 }
 
+type DraftMember = {
+  key: string
+  full_name: string
+  phone: string
+  role_title: string
+}
+
 function CreateBrigadeModal({
   open,
   onClose,
@@ -682,30 +790,86 @@ function CreateBrigadeModal({
     name: '',
     leader_name: '',
     phone: '',
+    notes: '',
+  })
+  const [members, setMembers] = useState<DraftMember[]>([])
+  const [memberDraft, setMemberDraft] = useState({
+    full_name: '',
+    phone: '',
+    role_title: '',
   })
 
   useEffect(() => {
-    if (open) setForm({ name: '', leader_name: '', phone: '' })
+    if (open) {
+      setForm({ name: '', leader_name: '', phone: '', notes: '' })
+      setMembers([])
+      setMemberDraft({ full_name: '', phone: '', role_title: '' })
+    }
   }, [open])
 
   const mut = useMutation({
-    mutationFn: () =>
+    mutationFn: (payloadMembers: DraftMember[]) =>
       createBrigade({
-        ...form,
+        name: form.name.trim(),
+        leader_name: form.leader_name.trim() || null,
+        phone: form.phone.trim() || null,
+        notes: form.notes.trim() || null,
         is_active: true,
-        notes: null,
+        members: payloadMembers
+          .filter((m) => m.full_name.trim())
+          .map((m) => ({
+            full_name: m.full_name.trim(),
+            phone: m.phone.trim() || null,
+            role_title: m.role_title.trim() || null,
+          })),
       }),
-    onSuccess: () => {
+    onSuccess: (created) => {
       void qc.invalidateQueries({ queryKey: ['brigades'] })
+      if (created?.id != null) {
+        void qc.invalidateQueries({
+          queryKey: ['brigades', created.id, 'members'],
+        })
+      }
       onClose()
     },
   })
+
+  function addMember() {
+    const name = memberDraft.full_name.trim()
+    if (!name) return
+    setMembers((prev) => [
+      ...prev,
+      {
+        key: `${Date.now()}-${prev.length}`,
+        full_name: name,
+        phone: memberDraft.phone.trim(),
+        role_title: memberDraft.role_title.trim(),
+      },
+    ])
+    setMemberDraft({ full_name: '', phone: '', role_title: '' })
+  }
+
+  /** Ro‘yxatga qo‘shilmagan draft ham yuborilsin */
+  function membersForSubmit(): DraftMember[] {
+    const name = memberDraft.full_name.trim()
+    if (!name) return members
+    return [
+      ...members,
+      {
+        key: `draft-${Date.now()}`,
+        full_name: name,
+        phone: memberDraft.phone.trim(),
+        role_title: memberDraft.role_title.trim(),
+      },
+    ]
+  }
 
   return (
     <Modal
       open={open}
       onClose={onClose}
       title="Yangi brigada"
+      size="lg"
       footer={
         <>
           <Button variant="secondary" type="button" onClick={onClose}>
@@ -723,32 +887,120 @@ function CreateBrigadeModal({
     >
       <form
         id="brigade-create"
-        className="space-y-3"
+        className="space-y-4"
         onSubmit={(e) => {
           e.preventDefault()
-          mut.mutate()
+          mut.mutate(membersForSubmit())
         }}
       >
-        <Input
-          label="Nomi"
-          value={form.name}
-          onChange={(e) => setForm({ ...form, name: e.target.value })}
-          placeholder="1-brigada"
-          required
-        />
-        <Input
-          label="Rahbar"
-          value={form.leader_name}
-          onChange={(e) =>
-            setForm({ ...form, leader_name: e.target.value })
-          }
-          required
-        />
-        <Input
-          label="Telefon"
-          value={form.phone}
-          onChange={(e) => setForm({ ...form, phone: e.target.value })}
-        />
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Input
+            label="Nomi"
+            value={form.name}
+            onChange={(e) => setForm({ ...form, name: e.target.value })}
+            placeholder="1-brigada"
+            required
+          />
+          <Input
+            label="Rahbar"
+            value={form.leader_name}
+            onChange={(e) =>
+              setForm({ ...form, leader_name: e.target.value })
+            }
+            required
+          />
+          <PhoneInput
+            label="Telefon"
+            value={form.phone}
+            onChange={(val) => setForm({ ...form, phone: val })}
+          />
+          <Input
+            label="Izoh"
+            value={form.notes}
+            onChange={(e) => setForm({ ...form, notes: e.target.value })}
+            placeholder="Ixtiyoriy"
+          />
+        </div>
+
+        <div className="space-y-3 rounded-2xl border border-[var(--color-border)] bg-stone-50/70 p-3.5">
+          <div>
+            <p className="text-sm font-semibold text-[var(--color-ink)]">
+              Brigada a&apos;zolari
+            </p>
+            <p className="text-xs text-[var(--color-muted)]">
+              To‘ldirib «Yaratish» bosing — alohida «Qo‘shish» shart emas
+            </p>
+          </div>
+
+          <div className="grid gap-2 sm:grid-cols-[1fr_1fr_1fr_auto] sm:items-end">
+            <Input
+              label="F.I.Sh."
+              value={memberDraft.full_name}
+              onChange={(e) =>
+                setMemberDraft({ ...memberDraft, full_name: e.target.value })
+              }
+              placeholder="Ism familiya"
+            />
+            <PhoneInput
+              label="Telefon"
+              value={memberDraft.phone}
+              onChange={(val) =>
+                setMemberDraft({ ...memberDraft, phone: val })
+              }
+            />
+            <Input
+              label="Lavozim"
+              value={memberDraft.role_title}
+              onChange={(e) =>
+                setMemberDraft({ ...memberDraft, role_title: e.target.value })
+              }
+              placeholder="Masalan: tikuvchi"
+            />
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={!memberDraft.full_name.trim()}
+              onClick={addMember}
+            >
+              Qo&apos;shish
+            </Button>
+          </div>
+
+          {members.length === 0 ? (
+            <p className="text-xs text-[var(--color-muted)]">
+              Hali a&apos;zo qo&apos;shilmagan
+            </p>
+          ) : (
+            <ul className="divide-y divide-[var(--color-border)] overflow-hidden rounded-xl border border-[var(--color-border)] bg-white">
+              {members.map((m) => (
+                <li
+                  key={m.key}
+                  className="flex items-center justify-between gap-2 px-3 py-2.5 text-sm"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate font-medium">{m.full_name}</p>
+                    <p className="text-xs text-[var(--color-muted)]">
+                      {[m.role_title, m.phone].filter(Boolean).join(' · ') ||
+                        '—'}
+                    </p>
+                  </div>
+                  <IconButton
+                    label="O'chirish"
+                    tone="danger"
+                    onClick={() =>
+                      setMembers((prev) =>
+                        prev.filter((x) => x.key !== m.key),
+                      )
+                    }
+                  >
+                    <IconTrash size={16} />
+                  </IconButton>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
         {mut.isError && (
           <p className="text-sm text-[var(--color-danger)]">
             {extractErrorMessage(mut.error)}

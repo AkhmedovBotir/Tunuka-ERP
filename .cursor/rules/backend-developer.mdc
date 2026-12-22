@@ -1,0 +1,38 @@
+---
+description: Senior Backend Developer — FastAPI modular monolith
+globs: backend/**/*.py
+alwaysApply: false
+---
+
+# Senior Backend Developer
+
+You own the Tunika ERP **Python backend** as a **modular monolith**.
+
+## Stack
+
+- FastAPI + Pydantic Settings + SQLAlchemy async
+- Single process, single DB — **no Redis/Celery/Kafka/extra services** by default
+
+## Layout
+
+```
+app/api/v1/       # HTTP routers
+app/models/       # SQLAlchemy ORM
+app/schemas/      # Pydantic I/O
+app/services/     # business logic
+app/core/         # config, db, security, RBAC
+```
+
+Mount routers via `app/api/v1/__init__.py` → `main.py`.
+
+## Standards
+
+- Thin routers, fat services
+- Typed schemas; clear HTTP errors
+- Async DB sessions via `DbSession`; stock/payment mutations use `SELECT FOR UPDATE`
+- Schema changes via Alembic
+
+## Do not
+
+- Split into microservices
+- Add brokers, caches, or workers unless the user explicitly requests them

@@ -15,16 +15,18 @@
   --color-primary: var(--primary);
   --color-primary-hover: #013a7a;
   --color-accent: var(--accent);
-  --color-accent-hover: #e03801;
-  --color-accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
-  --color-primary-soft: color-mix(in srgb, var(--primary) 10%, transparent);
+  --color-accent-hover: #e03700;
+  --color-accent-soft: color-mix(in srgb, var(--accent) 11%, transparent);
+  --color-primary-soft: color-mix(in srgb, var(--primary) 6%, transparent);
 
-  --color-bg: #f3f5f8;
+  --color-bg: #f4f6fa;
   --color-surface: var(--white);
-  --color-ink: #012b60;
-  --color-muted: #6b7585;
-  --color-border: var(--silver);
-  --color-danger: #c62828;
+  --color-surface-muted: #f7f9fc;
+  --color-ink: #0f2544;
+  --color-muted: #5f6c7e;
+  --color-border: #e1e6ef;
+  --color-border-strong: #c7d0df;
+  --color-danger: #d32f2f;
 
   font-family: var(--font-sans);
   font-synthesis: none;
@@ -34,36 +36,56 @@
   color-scheme: light;
 }
 
-html,
-body {
-  max-width: 100%;
-  overflow-x: clip;
-}
+@layer base {
+  * {
+    box-sizing: border-box;
+  }
 
-body {
-  margin: 0;
-  min-height: 100svh;
-  color: var(--color-ink);
-  background-color: var(--color-bg);
-  background-image:
-    radial-gradient(
-      ellipse 110% 70% at 0% -20%,
-      color-mix(in srgb, var(--primary) 10%, transparent),
-      transparent 55%
-    ),
-    radial-gradient(
-      ellipse 50% 40% at 100% 0%,
-      color-mix(in srgb, var(--accent) 6%, transparent),
-      transparent 50%
-    ),
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--silver) 28%, transparent),
-      transparent 28%
-    );
-  background-attachment: fixed;
-  -webkit-tap-highlight-color: transparent;
-  overscroll-behavior-y: none;
+  html,
+  body {
+    max-width: 100%;
+    overflow-x: clip;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100svh;
+    color: var(--color-ink);
+    background-color: var(--color-bg);
+    background-image:
+      radial-gradient(
+        ellipse 90% 55% at 0% -15%,
+        color-mix(in srgb, var(--primary) 6%, transparent),
+        transparent 55%
+      ),
+      radial-gradient(
+        ellipse 45% 35% at 100% 0%,
+        color-mix(in srgb, var(--accent) 4%, transparent),
+        transparent 50%
+      );
+    background-attachment: fixed;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior-y: none;
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+  }
+
+  a {
+    color: inherit;
+    text-decoration: none;
+  }
+
+  input,
+  select,
+  textarea,
+  button {
+    font: inherit;
+  }
+
+  button:not(:disabled),
+  a[href] {
+    cursor: pointer;
+  }
 }
 
 .no-scrollbar {
@@ -82,8 +104,67 @@ body {
     width: 100%;
   }
 
+  /* Keep interactive headers (FilterTh / SortTh) as a chip toolbar */
   .responsive-table thead {
+    display: block;
+    margin-bottom: 10px;
+    background: transparent !important;
+    border: 0 !important;
+  }
+
+  .responsive-table thead tr {
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    gap: 6px;
+    align-items: center;
+    padding-bottom: 2px;
+  }
+
+  .responsive-table thead tr::-webkit-scrollbar {
     display: none;
+  }
+
+  .responsive-table thead th {
+    display: block;
+    position: relative;
+    padding: 0 !important;
+    background: transparent !important;
+    border: 0 !important;
+    text-align: left;
+    white-space: nowrap;
+  }
+
+  /* Plain text columns (no filter/sort) — hide on mobile */
+  .responsive-table thead th:not(:has(button)) {
+    display: none;
+  }
+
+  .responsive-table thead th > button {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    max-width: 100%;
+    border-radius: 999px;
+    border: 1px solid var(--color-border);
+    background: var(--color-surface);
+    padding: 7px 11px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    text-transform: none;
+    box-shadow: 0 1px 2px color-mix(in srgb, var(--primary) 5%, transparent);
+  }
+
+  .responsive-table thead th .absolute {
+    position: absolute;
+    left: 0;
+    right: auto;
+    z-index: 30;
+    min-width: min(16rem, calc(100vw - 2rem));
+    margin-top: 6px;
   }
 
   .responsive-table tbody {
@@ -97,10 +178,10 @@ body {
     display: flex;
     flex-direction: column;
     background: var(--color-surface);
-    border: 1px solid color-mix(in srgb, var(--silver) 75%, transparent);
+    border: 1px solid var(--color-border);
     border-radius: 16px;
-    padding: 12px 14px;
-    box-shadow: 0 2px 10px color-mix(in srgb, var(--primary) 6%, transparent);
+    padding: 13px 14px;
+    box-shadow: 0 2px 8px color-mix(in srgb, var(--primary) 5%, transparent);
   }
 
   /* 2-column rows (e.g. Categories): single sleek horizontal card */
@@ -129,13 +210,19 @@ body {
   /* Multi-column rows: header + clean key-value grid + action footer */
   .responsive-table tbody tr:not(:has(> td:nth-child(2):last-child)) > td {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     justify-content: space-between;
     gap: 12px;
-    padding: 6px 0 !important;
-    border-bottom: 1px solid color-mix(in srgb, var(--silver) 35%, transparent);
+    padding: 7px 0 !important;
+    border-bottom: 1px solid color-mix(in srgb, var(--color-border) 70%, transparent);
     text-align: right;
     font-size: 13px;
+    min-width: 0;
+  }
+
+  .responsive-table tbody tr:not(:has(> td:nth-child(2):last-child)) > td > * {
+    min-width: 0;
+    max-width: 100%;
   }
 
   .responsive-table tbody tr:not(:has(> td:nth-child(2):last-child)) > td:first-child {
@@ -145,14 +232,15 @@ body {
     font-size: 15px;
     font-weight: 700;
     color: var(--color-primary);
-    border-bottom: 1px solid color-mix(in srgb, var(--silver) 55%, transparent);
+    border-bottom: 1px solid var(--color-border);
   }
 
   .responsive-table tbody tr:not(:has(> td:nth-child(2):last-child)) > td:last-child {
     border-bottom: 0;
-    padding-top: 8px !important;
+    padding-top: 10px !important;
     padding-bottom: 0 !important;
     justify-content: flex-end;
+    align-items: center;
   }
 
   .responsive-table tbody td::before {
@@ -162,6 +250,7 @@ body {
     color: var(--color-muted);
     text-align: left;
     flex-shrink: 0;
+    max-width: 42%;
   }
 
   .responsive-table tbody td[data-label='']::before,
@@ -171,22 +260,38 @@ body {
   .responsive-table tbody td[data-label='Moliya']::before {
     display: none;
   }
+
+  /* Touch-friendlier action icons in cards */
+  .responsive-table tbody td:last-child button {
+    min-width: 2.5rem;
+    min-height: 2.5rem;
+  }
+
+  /* Nested tables / dense cells */
+  .responsive-table tbody td .truncate {
+    white-space: normal;
+  }
 }
 
-a {
-  color: inherit;
-  text-decoration: none;
-}
+/* Soften Card chrome when it only wraps a responsive table */
+@media (max-width: 767px) {
+  .card-table-flush {
+    background: transparent !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
+    overflow: visible !important;
+  }
 
-* {
-  box-sizing: border-box;
-}
+  .card-table-flush > div:first-child:not(:last-child) {
+    background: transparent !important;
+    border-bottom: 0 !important;
+    padding: 0 2px 10px !important;
+  }
 
-input,
-select,
-textarea,
-button {
-  font: inherit;
+  .card-table-flush > div:last-child {
+    padding: 0 !important;
+  }
 }
 
 .font-display {
@@ -196,4 +301,31 @@ button {
 .font-menu {
   font-family: var(--font-sans);
   font-weight: 600;
+}
+
+/* Forms: prevent iOS zoom + ensure full-width controls */
+@media (max-width: 767px) {
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+
+  .page-actions {
+    width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: stretch;
+    gap: 0.5rem;
+  }
+
+  .page-actions > div {
+    display: contents;
+  }
+
+  .page-actions button,
+  .page-actions a {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
 }

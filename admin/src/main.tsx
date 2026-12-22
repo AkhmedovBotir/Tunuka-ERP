@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
 import './utils/pwaPrompt'
 import { AuthProvider } from './auth/AuthContext'
+import { SnackbarViewport } from './components/ui/Snackbar'
 import App from './App.tsx'
 import './index.css'
 
@@ -42,6 +43,7 @@ createRoot(document.getElementById('root')!).render(
       <BrowserRouter>
         <AuthProvider>
           <App />
+          <SnackbarViewport />
         </AuthProvider>
       </BrowserRouter>
     </QueryClientProvider>

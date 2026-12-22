@@ -62,42 +62,82 @@ async def create_rule(body: SplitRuleCreate, db: DbSession, user: CurrentUser):
     return rule
 
 
+@router.put("/rules", response_model=list[SplitRuleOut])
 @router.put("/split-rules", response_model=list[SplitRuleOut], include_in_schema=False)
 async def bulk_update_rules(body: BulkRulesUpdate, db: DbSession):
-    """Frontend-compatible bulk upsert for category buckets."""
-    saved: list[FinanceSplitRule] = []
-    for item in body.rules:
-        category_key = str(item.get("category_key", "")).strip()
+    """Buyurtma ortiqcha summasini foizlarga bo‘lish qoidalari (jami 100%)."""
+    incoming: list[tuple[str, str, Decimal, bool, int]] = []
+    for idx, item in enumerate(body.rules):
+        category_key = str(item.get("category_key", "")).strip().lower()
+        label = str(item.get("label") or item.get("category_label") or "").strip()
+        if not category_key and label:
+            # slug from label
+            raw = "".join(ch if ch.isalnum() else "_" for ch in label.lower())
+            category_key = "_".join(p for p in raw.split("_") if p)[:64] or f"cat_{idx+1}"
         if not category_key:
             continue
-        result = await db.execute(
-            select(FinanceSplitRule).where(FinanceSplitRule.category_key == category_key)
-        )
-        rule = result.scalar_one_or_none()
-        label = str(item.get("label") or item.get("category_label") or category_key)
+        if not label:
+            label = category_key
         percent = Decimal(str(item.get("percent") or item.get("percentage") or 0))
         is_active = bool(item.get("is_active", True))
+        sort_order = int(item.get("sort_order") or idx + 1)
+        incoming.append((category_key, label, percent, is_active, sort_order))
+
+    active_rows = [row for row in incoming if row[3]]
+    if active_rows:
+        active_pct = sum((row[2] for row in active_rows), Decimal("0"))
+        if active_pct != Decimal("100"):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Faol foizlar jami 100% bo‘lishi kerak (hozir {active_pct})",
+            )
+
+    existing = list(
+        (
+            await db.execute(select(FinanceSplitRule).order_by(FinanceSplitRule.sort_order))
+        ).scalars().all()
+    )
+    by_key = {r.category_key: r for r in existing}
+    seen: set[str] = set()
+    saved: list[FinanceSplitRule] = []
+    for category_key, label, percent, is_active, sort_order in incoming:
+        seen.add(category_key)
+        rule = by_key.get(category_key)
         if rule is None:
             rule = FinanceSplitRule(
                 category_key=category_key,
                 category_label=label,
                 percentage=percent,
                 is_active=is_active,
+                sort_order=sort_order,
             )
             db.add(rule)
         else:
             rule.category_label = label
             rule.percentage = percent
             rule.is_active = is_active
+            rule.sort_order = sort_order
         saved.append(rule)
-    await db.commit()
-    for rule in saved:
-        await db.refresh(rule)
+
+    # Ro‘yxatdan chiqarilganlar — nofaol (FK saqlanadi)
+    for rule in existing:
+        if rule.category_key not in seen:
+            rule.is_active = False
+            rule.percentage = Decimal("0")
+
+    await db.flush()
     try:
         await validate_rules_total(db)
     except FinanceSplitError as exc:
+        await db.rollback()
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    result = await db.execute(select(FinanceSplitRule).order_by(FinanceSplitRule.sort_order))
+
+    await db.commit()
+    result = await db.execute(
+        select(FinanceSplitRule)
+        .where(FinanceSplitRule.is_active.is_(True))
+        .order_by(FinanceSplitRule.sort_order, FinanceSplitRule.id)
+    )
     return list(result.scalars().all())
 
 
@@ -105,7 +145,7 @@ async def bulk_update_rules(body: BulkRulesUpdate, db: DbSession):
 async def update_rule(rule_id: int, body: SplitRuleUpdate, db: DbSession, user: CurrentUser):
     rule = await db.get(FinanceSplitRule, rule_id)
     if rule is None:
-        raise HTTPException(status_code=404, detail="Rule not found")
+        raise HTTPException(status_code=404, detail="Taqsimot qoidasi topilmadi")
     for k, v in body.model_dump(exclude_unset=True).items():
         setattr(rule, k, v)
     await db.commit()
@@ -145,7 +185,7 @@ async def allocate_existing_payment(
 ):
     payment = await db.get(Payment, payment_id)
     if payment is None:
-        raise HTTPException(status_code=404, detail="Payment not found")
+        raise HTTPException(status_code=404, detail="To'lov topilmadi")
     existing = await db.execute(
         select(FinanceAllocation).where(FinanceAllocation.payment_id == payment_id)
     )

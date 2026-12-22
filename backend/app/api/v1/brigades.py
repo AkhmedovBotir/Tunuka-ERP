@@ -83,8 +83,24 @@ async def list_brigades(db: DbSession, user: CurrentUser, active_only: bool = Tr
 
 @router.post("", response_model=BrigadeOut, dependencies=[Depends(require_any_role({Role.ADMIN}))])
 async def create_brigade(body: BrigadeCreate, db: DbSession, user: CurrentUser):
-    brigade = Brigade(**body.model_dump())
+    data = body.model_dump()
+    members_data = data.pop("members", []) or []
+    brigade = Brigade(**data)
     db.add(brigade)
+    await db.flush()
+    for m in members_data:
+        name = (m.get("full_name") or "").strip()
+        if not name:
+            continue
+        db.add(
+            BrigadeMember(
+                brigade_id=brigade.id,
+                full_name=name,
+                phone=(m.get("phone") or None),
+                role_title=(m.get("role_title") or None),
+                is_active=bool(m.get("is_active", True)),
+            )
+        )
     await db.commit()
     await db.refresh(brigade)
     return _to_brigade_out(brigade)
@@ -94,7 +110,7 @@ async def create_brigade(body: BrigadeCreate, db: DbSession, user: CurrentUser):
 async def get_brigade(brigade_id: int, db: DbSession, user: CurrentUser):
     brigade = await db.get(Brigade, brigade_id)
     if brigade is None:
-        raise HTTPException(status_code=404, detail="Brigade not found")
+        raise HTTPException(status_code=404, detail="Brigada topilmadi")
     avail = await _availability_map(db)
     return _to_brigade_out(brigade, avail.get(brigade.id))
 
@@ -103,7 +119,7 @@ async def get_brigade(brigade_id: int, db: DbSession, user: CurrentUser):
 async def update_brigade(brigade_id: int, body: BrigadeUpdate, db: DbSession, user: CurrentUser):
     brigade = await db.get(Brigade, brigade_id)
     if brigade is None:
-        raise HTTPException(status_code=404, detail="Brigade not found")
+        raise HTTPException(status_code=404, detail="Brigada topilmadi")
     for k, v in body.model_dump(exclude_unset=True).items():
         setattr(brigade, k, v)
     await db.commit()
@@ -116,7 +132,7 @@ async def update_brigade(brigade_id: int, body: BrigadeUpdate, db: DbSession, us
 async def delete_brigade(brigade_id: int, db: DbSession):
     brigade = await db.get(Brigade, brigade_id)
     if brigade is None:
-        raise HTTPException(status_code=404, detail="Brigade not found")
+        raise HTTPException(status_code=404, detail="Brigada topilmadi")
     active = await db.execute(
         select(func.count(Order.id)).where(
             Order.assigned_brigade_id == brigade_id,
@@ -136,7 +152,7 @@ async def delete_brigade(brigade_id: int, db: DbSession):
 @router.get("/{brigade_id}/active-orders", response_model=list[BrigadeActiveOrderOut])
 async def list_brigade_active_orders(brigade_id: int, db: DbSession, user: CurrentUser):
     if await db.get(Brigade, brigade_id) is None:
-        raise HTTPException(status_code=404, detail="Brigade not found")
+        raise HTTPException(status_code=404, detail="Brigada topilmadi")
     result = await db.execute(
         select(
             Order.id,
@@ -181,7 +197,7 @@ async def list_members(brigade_id: int, db: DbSession, user: CurrentUser):
 )
 async def add_member(brigade_id: int, body: BrigadeMemberCreate, db: DbSession, user: CurrentUser):
     if await db.get(Brigade, brigade_id) is None:
-        raise HTTPException(status_code=404, detail="Brigade not found")
+        raise HTTPException(status_code=404, detail="Brigada topilmadi")
     member = BrigadeMember(brigade_id=brigade_id, **body.model_dump())
     db.add(member)
     await db.commit()
@@ -202,7 +218,7 @@ async def update_member(
 ):
     member = await db.get(BrigadeMember, member_id)
     if member is None or member.brigade_id != brigade_id:
-        raise HTTPException(status_code=404, detail="Member not found")
+        raise HTTPException(status_code=404, detail="Brigada a'zosi topilmadi")
     for k, v in body.model_dump(exclude_unset=True).items():
         setattr(member, k, v)
     await db.commit()
@@ -217,7 +233,7 @@ async def update_member(
 async def delete_member(brigade_id: int, member_id: int, db: DbSession):
     member = await db.get(BrigadeMember, member_id)
     if member is None or member.brigade_id != brigade_id:
-        raise HTTPException(status_code=404, detail="Member not found")
+        raise HTTPException(status_code=404, detail="Brigada a'zosi topilmadi")
     await db.delete(member)
     await db.commit()
     return {"ok": True}

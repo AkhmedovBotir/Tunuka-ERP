@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
+import { extractErrorMessage } from '../api/client'
 import type { NakladnoyData, ReceiptSettings } from '../types'
 import { formatDateTime, formatMoney, formatQty } from '../utils/format'
+import { printThermalReceipt } from '../utils/printThermalReceipt'
+import {
+  parseReceiptWidthMm,
+  receiptWidthPx,
+} from '../utils/receiptPrint'
 import { Modal } from './ui/Modal'
 import { Button } from './ui/Button'
 
@@ -9,39 +15,89 @@ interface NakladnoyPrintModalProps {
   onClose: () => void
   data: NakladnoyData | null
   settings?: ReceiptSettings | null
+  /** Ochilganda printerga avtomatik yuborish */
+  autoPrint?: boolean
 }
+
 
 export function NakladnoyPrintModal({
   open,
   onClose,
   data,
   settings,
+  autoPrint = false,
 }: NakladnoyPrintModalProps) {
   const printRef = useRef<HTMLDivElement>(null)
   const [shareMsg, setShareMsg] = useState('')
+  const [printing, setPrinting] = useState(false)
+  const autoPrintedRef = useRef<string | null>(null)
+  const widthMm = parseReceiptWidthMm(settings?.receipt_width_mm)
+  const widthPx = receiptWidthPx(widthMm)
+  const printerHint = (settings?.printer_name ?? '').trim()
 
   useEffect(() => {
     if (!open) {
       setShareMsg('')
+      setPrinting(false)
+      autoPrintedRef.current = null
       return
     }
     const style = document.createElement('style')
     style.id = 'nakladnoy-print-style'
     style.textContent = `
       @media print {
+        @page {
+          size: ${widthMm}mm auto;
+          margin: 0;
+        }
+        html, body {
+          width: ${widthMm}mm !important;
+          margin: 0 !important;
+          padding: 0 !important;
+          background: white !important;
+        }
         body * { visibility: hidden !important; }
         #nakladnoy-print-root, #nakladnoy-print-root * { visibility: visible !important; }
         #nakladnoy-print-root {
-          position: absolute; left: 0; top: 0; width: 80mm;
+          position: absolute; left: 0; top: 0;
+          width: ${widthMm}mm !important;
+          max-width: ${widthMm}mm !important;
           background: white !important; color: black !important;
-          padding: 4mm; box-shadow: none !important;
+          padding: 2mm 3mm !important;
+          box-shadow: none !important;
+          border-radius: 0 !important;
         }
         .no-print { display: none !important; }
       }
     `
     document.head.appendChild(style)
     return () => style.remove()
-  }, [open])
+  }, [open, widthMm])
+
+  useEffect(() => {
+    if (!open || !data || !autoPrint) return
+    if (autoPrintedRef.current === data.receipt_number) return
+    autoPrintedRef.current = data.receipt_number
+    let cancelled = false
+    void (async () => {
+      setPrinting(true)
+      setShareMsg('')
+      try {
+        const res = await printThermalReceipt(data, settings)
+        if (!cancelled) {
+          setShareMsg(res.message)
+          setTimeout(() => setShareMsg(''), 3500)
+        }
+      } catch (err) {
+        if (!cancelled) setShareMsg(extractErrorMessage(err))
+      } finally {
+        if (!cancelled) setPrinting(false)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [open, data, autoPrint, settings])
 
   if (!data) return null
 
@@ -59,8 +115,19 @@ export function NakladnoyPrintModal({
   const phone = settings?.company_phone ?? ''
   const footerNote = settings?.footer_note || 'Xaridingiz uchun rahmat!'
 
-  function handlePrint() {
-    window.print()
+  async function handlePrint() {
+    if (!data) return
+    setPrinting(true)
+    setShareMsg('')
+    try {
+      const res = await printThermalReceipt(data, settings)
+      setShareMsg(res.message)
+      setTimeout(() => setShareMsg(''), 3500)
+    } catch (err) {
+      setShareMsg(extractErrorMessage(err))
+    } finally {
+      setPrinting(false)
+    }
   }
 
   function handleDownload() {
@@ -73,7 +140,7 @@ export function NakladnoyPrintModal({
 <title>Chek ${data.receipt_number}</title>
 <style>
   body { font-family: "Courier New", Courier, monospace; background: #f1f5f9; padding: 20px; color: #111; }
-  .receipt { max-width: 340px; margin: 0 auto; background: #fffdf7; padding: 22px 18px; border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,0.1); }
+  .receipt { width: ${widthMm}mm; max-width: 100%; margin: 0 auto; background: #fffdf7; padding: 12px 10px; box-sizing: border-box; }
 </style>
 </head>
 <body><div class="receipt">${printRef.current.innerHTML}</div></body>
@@ -161,7 +228,12 @@ export function NakladnoyPrintModal({
               </svg>
               <span>Yuklash</span>
             </button>
-            <Button size="sm" onClick={handlePrint} className="h-9 gap-1.5 px-3 text-xs">
+            <Button
+              size="sm"
+              loading={printing}
+              onClick={() => void handlePrint()}
+              className="h-9 gap-1.5 px-3 text-xs"
+            >
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
                 <polyline points="6 9 6 2 18 2 18 9" />
                 <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" />
@@ -173,12 +245,25 @@ export function NakladnoyPrintModal({
         </div>
       }
     >
-      <div className="mx-auto max-w-[340px] drop-shadow-md">
+      {printerHint ? (
+        <p className="no-print mb-2 text-center text-xs text-[var(--color-muted)]">
+          Printer: <strong>{printerHint}</strong> · eni {widthMm} mm
+        </p>
+      ) : (
+        <p className="no-print mb-2 text-center text-xs text-amber-800">
+          Printer tanlanmagan — Sozlamalardan tanlang. Hozircha brauzer chop
+          etish ishlatiladi · eni {widthMm} mm
+        </p>
+      )}
+      <div
+        className="mx-auto drop-shadow-md"
+        style={{ width: `min(100%, ${widthPx}px)` }}
+      >
         <div
           id="nakladnoy-print-root"
           ref={printRef}
           style={{ fontFamily: '"Courier New", Courier, monospace' }}
-          className="rounded-t-lg bg-[#fffdf7] px-5 py-6 text-[13px] leading-relaxed text-stone-900"
+          className="rounded-t-lg bg-[#fffdf7] px-3 py-4 text-[12px] leading-relaxed text-stone-900 sm:px-4 sm:py-5 sm:text-[13px]"
         >
           {/* Header */}
           <div className="text-center">

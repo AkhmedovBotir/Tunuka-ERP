@@ -1,18 +1,21 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { AnimatePresence, motion } from 'framer-motion'
 import { useEffect, useMemo, useState } from 'react'
 import { Navigate } from 'react-router-dom'
 import { fetchCategories } from '../api/categories'
-import { fetchOrders } from '../api/orders'
-import { NakladnoyPrintModal } from '../components/NakladnoyPrintModal'
 import {
-  createOrderStockOut,
   createStockMovement,
   createWarehouseItem,
+  deleteStockMovement,
   deleteWarehouseItem,
   fetchStockMovements,
+  fetchSupplierDebtPayments,
+  fetchSupplierDebts,
+  fetchSuppliers,
   fetchWarehouseItems,
+  repaySupplierDebt,
+  updateStockMovement,
   updateWarehouseItem,
+  type SupplierDebt,
 } from '../api/warehouse'
 import { fetchReceiptSettings } from '../api/settings'
 import { useAuth } from '../auth/AuthContext'
@@ -21,8 +24,8 @@ import { Card } from '../components/ui/Card'
 import { Spinner } from '../components/ui/Spinner'
 import {
   IconEdit,
-  IconPlus,
-  IconSearch,
+  IconEye,
+  IconPay,
   IconTrash,
 } from '../components/icons'
 import { ConfirmModal } from '../components/ui/ConfirmModal'
@@ -34,26 +37,29 @@ import { Badge } from '../components/ui/Badge'
 import { EmptyState } from '../components/ui/EmptyState'
 import { Modal } from '../components/ui/Modal'
 import { PageHeader } from '../components/ui/PageHeader'
-import { Tabs } from '../components/ui/Tabs'
 import { DataTable, DataTableBody, DataTableHead } from '../components/ui/DataTable'
+import { ExportButton } from '../components/ui/ExportButton'
+import { FilterTh } from '../components/ui/FilterTh'
+import { SortTh } from '../components/ui/SortTh'
+import { useClientTable } from '../hooks/useClientTable'
 import { extractErrorMessage } from '../api/client'
 import { withOfflineQueue, useOfflineQueue } from '../offline/useOffline'
 import { MoneyInput } from '../components/ui/MoneyInput'
-import { formatDate, formatDateTime, formatMoney, formatQty } from '../utils/format'
+import { formatDateTime, formatMoney, formatQty } from '../utils/format'
 import {
   canSeeCostPrices,
   canSeeDebtLedger,
-  ORDER_STATUS_LABELS,
 } from '../utils/roles'
 import { normalizeWarehouseUnit, type WarehouseUnit } from '../utils/brigade'
-import type {
-  NakladnoyData,
-  Order,
-  StockMovement,
-  WarehouseItem,
-} from '../types'
+import type { StockMovement, Supplier, WarehouseItem } from '../types'
 
 const WAREHOUSE_UNITS: WarehouseUnit[] = ['metr', 'kg', 'dona']
+
+const KIRIM_PAYMENTS = [
+  { value: 'cash', label: 'Naqd' },
+  { value: 'transfer', label: "O'tkazma" },
+  { value: 'nasiya', label: 'Nasiya' },
+] as const
 
 type ItemForm = {
   name: string
@@ -98,22 +104,15 @@ export function WarehouseItemsPage() {
   )
 }
 
-const MOVEMENT_TYPE_LABELS: Record<string, string> = {
-  in_factory: 'Kirim',
-  out_direct_sale: 'Sotildi',
-  out_order: 'Buyurtmaga berildi',
-  adjustment: 'Tuzatish',
-}
-
-function movementTypeLabel(type: string): string {
-  return MOVEMENT_TYPE_LABELS[type] ?? type
-}
-
 export function WarehouseStockInPage() {
   const qc = useQueryClient()
   const { data: items, isLoading: itemsLoading } = useQuery({
     queryKey: ['warehouse', 'items'],
     queryFn: fetchWarehouseItems,
+  })
+  const { data: suppliers, isLoading: suppliersLoading } = useQuery({
+    queryKey: ['warehouse', 'suppliers'],
+    queryFn: fetchSuppliers,
   })
   const {
     data: movements,
@@ -123,9 +122,20 @@ export function WarehouseStockInPage() {
   } = useQuery({
     queryKey: ['warehouse', 'movements', 'in_factory'],
     queryFn: () =>
-      fetchStockMovements({ movement_type: 'in_factory', limit: 100 }),
+      fetchStockMovements({ movement_type: 'in_factory', limit: 500 }),
   })
-  const [modalOpen, setModalOpen] = useState(false)
+  const [createOpen, setCreateOpen] = useState(false)
+  const [editItem, setEditItem] = useState<StockMovement | null>(null)
+  const [deleteItem, setDeleteItem] = useState<StockMovement | null>(null)
+  const [viewItemId, setViewItemId] = useState<number | null>(null)
+
+  const deleteMut = useMutation({
+    mutationFn: (id: number) => deleteStockMovement(id),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['warehouse'] })
+      setDeleteItem(null)
+    },
+  })
 
   const activeItems = (items ?? []).filter((i) => i.is_active)
   const itemById = useMemo(() => {
@@ -133,22 +143,121 @@ export function WarehouseStockInPage() {
     for (const item of items ?? []) map.set(item.id, item)
     return map
   }, [items])
+  const supplierById = useMemo(() => {
+    const map = new Map<number, Supplier>()
+    for (const s of suppliers ?? []) map.set(s.id, s)
+    return map
+  }, [suppliers])
 
-  const rows = movements ?? []
+  const viewItem = viewItemId != null ? itemById.get(viewItemId) : undefined
+  const viewMovements = useMemo(() => {
+    if (viewItemId == null) return []
+    return (movements ?? [])
+      .filter((m) => m.item_id === viewItemId)
+      .sort(
+        (a, b) =>
+          new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
+      )
+  }, [movements, viewItemId])
+
+  /** Har mahsulot — bitta qator; narx/vaqt/yetkazuvchi = oxirgi kirim */
+  const productRows = useMemo(() => {
+    const byItem = new Map<
+      number,
+      {
+        item_id: number
+        latest: StockMovement
+        total_qty: number
+        total_amount: number
+        total_debt: number
+      }
+    >()
+    for (const m of movements ?? []) {
+      const prev = byItem.get(m.item_id)
+      const qty = Number(m.total_qty) || 0
+      const amount = Number(m.total_amount) || 0
+      const debt = Number(m.debt_amount) || 0
+      if (!prev) {
+        byItem.set(m.item_id, {
+          item_id: m.item_id,
+          latest: m,
+          total_qty: qty,
+          total_amount: amount,
+          total_debt: debt,
+        })
+        continue
+      }
+      prev.total_qty += qty
+      prev.total_amount += amount
+      prev.total_debt += debt
+      if (
+        new Date(m.created_at).getTime() >
+        new Date(prev.latest.created_at).getTime()
+      ) {
+        prev.latest = m
+      }
+    }
+    return Array.from(byItem.values()).sort(
+      (a, b) =>
+        new Date(b.latest.created_at).getTime() -
+        new Date(a.latest.created_at).getTime(),
+    )
+  }, [movements])
+
+  const table = useClientTable({
+    rows: productRows,
+    filterFns: {
+      product: (row, v) => {
+        const name = itemById.get(row.item_id)?.name ?? `#${row.item_id}`
+        return name.toLowerCase().includes(v.toLowerCase())
+      },
+      supplier: (row, v) => {
+        if (!v) return true
+        if (v === '__none__') return row.latest.supplier_id == null
+        return String(row.latest.supplier_id ?? '') === v
+      },
+      nasiya: (row, v) => {
+        const has = row.total_debt > 0
+        if (v === 'ha') return has
+        if (v === "yo'q" || v === 'yoq') return !has
+        return true
+      },
+    },
+    sortFns: {
+      time: (a, b) =>
+        new Date(a.latest.created_at).getTime() -
+        new Date(b.latest.created_at).getTime(),
+      product: (a, b) =>
+        (itemById.get(a.item_id)?.name ?? '').localeCompare(
+          itemById.get(b.item_id)?.name ?? '',
+        ),
+      amount: (a, b) => a.total_amount - b.total_amount,
+      nasiya: (a, b) => a.total_debt - b.total_debt,
+    },
+    defaultSortKey: 'time',
+    defaultSortDir: 'desc',
+  })
+
   const loadError = movementsError
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-4 sm:space-y-6">
       <PageHeader
         title="Kirim"
         subtitle="Kelgan mahsulotni ombor zaxirasiga yozing."
         actions={
-          <Button onClick={() => setModalOpen(true)}>Yangi kirim</Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <ExportButton
+              path="/exports/warehouse/kirim.xlsx"
+              filename="kirim.xlsx"
+            />
+            <Button onClick={() => setCreateOpen(true)}>Yangi kirim</Button>
+          </div>
         }
       />
 
       <Card title="Kirimlar">
-        {movementsLoading || itemsLoading ? (
+        {movementsLoading || itemsLoading || suppliersLoading ? (
           <Spinner />
         ) : loadError ? (
           <div className="space-y-3">
@@ -164,40 +273,182 @@ export function WarehouseStockInPage() {
               Qayta yuklash
             </Button>
           </div>
-        ) : rows.length === 0 ? (
+        ) : productRows.length === 0 ? (
           <EmptyState
             title="Hali kirim yo'q"
             description="Yangi kirim tugmasi orqali birinchi yozuvni qo'shing."
             action={
-              <Button onClick={() => setModalOpen(true)}>Yangi kirim</Button>
+              <Button onClick={() => setCreateOpen(true)}>Yangi kirim</Button>
+            }
+          />
+        ) : table.rows.length === 0 ? (
+          <EmptyState
+            title="Filter bo‘yicha topilmadi"
+            action={
+              table.filtersActive ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => table.clearFilters()}
+                >
+                  Filterni tozalash
+                </Button>
+              ) : null
             }
           />
         ) : (
           <DataTable>
             <DataTableHead>
               <tr>
-                <th className="px-4 py-3">Vaqt</th>
-                <th className="px-4 py-3">Mahsulot</th>
+                <SortTh
+                  label="Vaqt"
+                  sortKey="time"
+                  activeKey={table.sortKey}
+                  dir={table.sortDir}
+                  onSort={table.onSort}
+                />
+                <FilterTh
+                  label="Mahsulot"
+                  active={!!table.filters.product}
+                  open={table.openFilter === 'product'}
+                  onToggle={() => table.toggleFilter('product')}
+                >
+                  <Input
+                    value={table.filters.product ?? ''}
+                    onChange={(e) => table.setFilter('product', e.target.value)}
+                    placeholder="Mahsulot..."
+                  />
+                  <div className="mt-1">
+                    <SortTh
+                      label="Saralash"
+                      sortKey="product"
+                      activeKey={table.sortKey}
+                      dir={table.sortDir}
+                      onSort={table.onSort}
+                    inline={true}
+                    />
+                  </div>
+                </FilterTh>
+                <FilterTh
+                  label="Yetkazib beruvchi"
+                  active={!!table.filters.supplier}
+                  open={table.openFilter === 'supplier'}
+                  onToggle={() => table.toggleFilter('supplier')}
+                >
+                  <select
+                    value={table.filters.supplier ?? ''}
+                    onChange={(e) =>
+                      table.setFilter('supplier', e.target.value)
+                    }
+                    className="w-full rounded-lg border border-[var(--color-border)] bg-white px-2 py-1.5 text-xs outline-none focus:border-[var(--color-accent)]"
+                  >
+                    <option value="">Barchasi</option>
+                    {(suppliers ?? []).map((s) => (
+                      <option key={s.id} value={String(s.id)}>
+                        {s.name}
+                      </option>
+                    ))}
+                    <option value="__none__">Yetkazib beruvchisiz</option>
+                  </select>
+                </FilterTh>
                 <th className="px-4 py-3">Miqdor</th>
-                <th className="px-4 py-3">Nakladnoy</th>
+                <th className="px-4 py-3">Kirim narxi</th>
+                <SortTh
+                  label="Summa"
+                  sortKey="amount"
+                  activeKey={table.sortKey}
+                  dir={table.sortDir}
+                  onSort={table.onSort}
+                />
+                <FilterTh
+                  label="Nasiya"
+                  active={!!table.filters.nasiya}
+                  open={table.openFilter === 'nasiya'}
+                  onToggle={() => table.toggleFilter('nasiya')}
+                >
+                  <select
+                    value={table.filters.nasiya ?? ''}
+                    onChange={(e) => table.setFilter('nasiya', e.target.value)}
+                    className="w-full rounded-lg border border-[var(--color-border)] px-2 py-1.5 text-xs outline-none focus:border-[var(--color-accent)]"
+                  >
+                    <option value="">Barchasi</option>
+                    <option value="ha">Ha</option>
+                    <option value="yo'q">Yo‘q</option>
+                  </select>
+                  <div className="mt-1">
+                    <SortTh
+                      label="Saralash"
+                      sortKey="nasiya"
+                      activeKey={table.sortKey}
+                      dir={table.sortDir}
+                      onSort={table.onSort}
+                    inline={true}
+                    />
+                  </div>
+                </FilterTh>
+                <th className="px-4 py-3 text-right">Amallar</th>
               </tr>
             </DataTableHead>
             <DataTableBody>
-              {rows.map((r) => {
-                const item = itemById.get(r.item_id)
+              {table.rows.map((row) => {
+                const r = row.latest
+                const item = itemById.get(row.item_id)
+                const supplier =
+                  r.supplier_id != null
+                    ? supplierById.get(r.supplier_id)
+                    : undefined
                 return (
-                  <tr key={r.id}>
+                  <tr key={row.item_id}>
                     <td className="px-4 py-3">
                       {formatDateTime(r.created_at)}
                     </td>
                     <td className="px-4 py-3 font-medium">
-                      {item?.name ?? `#${r.item_id}`}
-                    </td>
-                    <td className="px-4 py-3">
-                      {formatQty(r.total_qty, item?.unit)}
+                      {item?.name ?? `#${row.item_id}`}
                     </td>
                     <td className="px-4 py-3 text-[var(--color-muted)]">
-                      {r.receipt_number}
+                      {supplier?.name ??
+                        (r.supplier_id != null ? `#${r.supplier_id}` : '—')}
+                    </td>
+                    <td className="px-4 py-3">
+                      {formatQty(row.total_qty, item?.unit)}
+                    </td>
+                    <td className="px-4 py-3">
+                      {formatMoney(r.unit_price)}
+                    </td>
+                    <td className="px-4 py-3">
+                      {formatMoney(row.total_amount)}
+                    </td>
+                    <td className="px-4 py-3">
+                      {row.total_debt > 0 ? (
+                        <Badge tone="warning">
+                          {formatMoney(row.total_debt)}
+                        </Badge>
+                      ) : (
+                        <span className="text-[var(--color-muted)]">—</span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      <RowActions>
+                        <IconButton
+                          label="Kirimlarni ko‘rish"
+                          onClick={() => setViewItemId(row.item_id)}
+                        >
+                          <IconEye size={16} />
+                        </IconButton>
+                        <IconButton
+                          label="Oxirgi kirimni tahrirlash"
+                          onClick={() => setEditItem(r)}
+                        >
+                          <IconEdit size={16} />
+                        </IconButton>
+                        <IconButton
+                          label="Oxirgi kirimni o'chirish"
+                          tone="danger"
+                          onClick={() => setDeleteItem(r)}
+                        >
+                          <IconTrash size={16} />
+                        </IconButton>
+                      </RowActions>
                     </td>
                   </tr>
                 )
@@ -207,939 +458,244 @@ export function WarehouseStockInPage() {
         )}
       </Card>
 
-      <StockInModal
-        open={modalOpen}
-        items={activeItems}
-        loadingItems={itemsLoading}
-        onClose={() => setModalOpen(false)}
-        onSuccess={() => {
-          setModalOpen(false)
-          void qc.invalidateQueries({ queryKey: ['warehouse'] })
-        }}
-      />
-    </div>
-  )
-}
-
-type OutLine = {
-  key: string
-  item_id: string
-  qty: string
-  unit_price: string
-  line_total: string
-  line_manual: boolean
-}
-
-function emptyOutLine(): OutLine {
-  return {
-    key: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-    item_id: '',
-    qty: '',
-    unit_price: '',
-    line_total: '',
-    line_manual: false,
-  }
-}
-
-function lineCalcTotal(qtyRaw: string, priceRaw: string): number {
-  const qty = Number(String(qtyRaw).replace(',', '.')) || 0
-  const price = Number(priceRaw) || 0
-  return Math.round(qty * price)
-}
-
-export function WarehouseOrderOutPage() {
-  const [tab, setTab] = useState<'out' | 'history'>('out')
-
-  return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Buyurtma chiqimi"
-        subtitle="Telefon orqali buyurtmani toping va kerakli mahsulotlarni ombordan chiqaring."
-      />
-      <Tabs
-        tabs={[
-          { id: 'out', label: 'Chiqim' },
-          { id: 'history', label: 'Tarix' },
-        ]}
-        active={tab}
-        onChange={(id) => setTab(id as 'out' | 'history')}
-      />
-      {tab === 'out' ? <OrderOutFormTab /> : <OrderOutHistoryTab />}
-    </div>
-  )
-}
-
-type OutHistoryGroup = {
-  key: string
-  orderId: number | null
-  receipts: string[]
-  latestAt: string
-  totalAmount: number
-  lines: StockMovement[]
-}
-
-function OrderOutHistoryTab() {
-  const [openKey, setOpenKey] = useState<string | null>(null)
-
-  const { data: items } = useQuery({
-    queryKey: ['warehouse', 'items'],
-    queryFn: fetchWarehouseItems,
-  })
-  const { data: orders } = useQuery({
-    queryKey: ['orders', 'all-brief'],
-    queryFn: () => fetchOrders(),
-  })
-  const {
-    data: movements,
-    isLoading: movementsLoading,
-    error: movementsError,
-  } = useQuery({
-    queryKey: ['warehouse', 'movements', 'out_order'],
-    queryFn: () =>
-      fetchStockMovements({ movement_type: 'out_order', limit: 200 }),
-  })
-
-  const itemById = useMemo(() => {
-    const map = new Map<number, WarehouseItem>()
-    for (const item of items ?? []) map.set(item.id, item)
-    return map
-  }, [items])
-
-  const orderById = useMemo(() => {
-    const map = new Map<number, Order>()
-    for (const o of orders ?? []) map.set(o.id, o)
-    return map
-  }, [orders])
-
-  const groups = useMemo(() => {
-    const map = new Map<string, OutHistoryGroup>()
-    for (const m of movements ?? []) {
-      const key = m.order_id != null ? `order-${m.order_id}` : `receipt-${m.receipt_number}`
-      const existing = map.get(key)
-      if (!existing) {
-        map.set(key, {
-          key,
-          orderId: m.order_id,
-          receipts: [m.receipt_number],
-          latestAt: m.created_at,
-          totalAmount: Number(m.total_amount) || 0,
-          lines: [m],
-        })
-      } else {
-        existing.lines.push(m)
-        existing.totalAmount += Number(m.total_amount) || 0
-        if (!existing.receipts.includes(m.receipt_number)) {
-          existing.receipts.push(m.receipt_number)
-        }
-        if (m.created_at > existing.latestAt) existing.latestAt = m.created_at
-      }
-    }
-    return Array.from(map.values()).sort((a, b) =>
-      a.latestAt < b.latestAt ? 1 : -1,
-    )
-  }, [movements])
-
-  return (
-    <div className="space-y-4">
-      <div>
-        <h2 className="font-display text-xl font-bold text-[var(--color-primary)]">
-          Chiqimlar tarixi
-        </h2>
-        <p className="mt-1 text-sm text-[var(--color-muted)]">
-          Buyurtmani ochib, berilgan mahsulotlarni ko&apos;ring.
-        </p>
-      </div>
-      {movementsLoading ? (
-        <Spinner />
-      ) : movementsError ? (
-        <Card>
-          <p className="text-[var(--color-danger)]">
-            {extractErrorMessage(movementsError)}
-          </p>
-        </Card>
-      ) : groups.length === 0 ? (
-        <EmptyState title="Hali chiqim yo'q" />
-      ) : (
-        <div className="grid gap-4">
-          {groups.map((g) => {
-            const order = g.orderId != null ? orderById.get(g.orderId) : null
-            const open = openKey === g.key
-            const orderNo =
-              order?.order_number ??
-              (g.orderId != null ? String(g.orderId) : null)
-
-            return (
-              <article
-                key={g.key}
-                className={`overflow-hidden rounded-2xl border bg-white shadow-sm transition ${
-                  open
-                    ? 'border-[var(--color-accent)]/40 shadow-[0_8px_24px_-12px_color-mix(in_srgb,var(--primary)_35%,transparent)]'
-                    : 'border-[var(--color-border)]'
-                }`}
-              >
-                <button
-                  type="button"
-                  className="grid w-full gap-4 p-4 text-left sm:grid-cols-[auto_1fr_auto] sm:items-center sm:gap-5 sm:p-5"
-                  onClick={() => setOpenKey(open ? null : g.key)}
-                  aria-expanded={open}
-                >
-                  <div className="flex size-14 shrink-0 flex-col items-center justify-center rounded-2xl bg-[var(--color-primary)] text-white">
-                    <span className="text-[10px] font-medium uppercase tracking-wide opacity-80">
-                      №
-                    </span>
-                    <span className="font-display text-lg font-bold leading-none">
-                      {orderNo ?? '—'}
-                    </span>
-                  </div>
-
-                  <div className="min-w-0 space-y-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="font-display text-base font-bold text-[var(--color-ink)]">
-                        {orderNo ? `Buyurtma #${orderNo}` : 'Buyurtmasiz chiqim'}
-                      </h3>
-                      <Badge tone="info">{g.lines.length} mahsulot</Badge>
-                    </div>
-                    <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
-                      {order?.client_name ? (
-                        <span className="text-[var(--color-ink)]">
-                          <span className="text-[var(--color-muted)]">Mijoz: </span>
-                          {order.client_name}
-                        </span>
-                      ) : null}
-                      {order?.client_phone ? (
-                        <span className="text-[var(--color-ink)]">
-                          <span className="text-[var(--color-muted)]">Tel: </span>
-                          {order.client_phone}
-                        </span>
-                      ) : null}
-                    </div>
-                    <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-[var(--color-muted)]">
-                      <span>{formatDateTime(g.latestAt)}</span>
-                      {g.receipts.map((r) => (
-                        <span
-                          key={r}
-                          className="rounded-md bg-[var(--color-primary-soft)] px-1.5 py-0.5 font-medium text-[var(--color-primary)]"
-                        >
-                          {r}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between gap-3 sm:flex-col sm:items-end sm:justify-center">
-                    <div className="text-left sm:text-right">
-                      <p className="text-[11px] uppercase tracking-wide text-[var(--color-muted)]">
-                        Jami
-                      </p>
-                      <p className="font-display text-lg font-bold text-[var(--color-accent)]">
-                        {formatMoney(g.totalAmount)}
-                      </p>
-                    </div>
-                    <span
-                      className={`flex size-8 items-center justify-center rounded-full bg-stone-100 text-sm text-[var(--color-muted)] transition ${
-                        open ? 'rotate-180 bg-[var(--color-accent-soft)] text-[var(--color-accent)]' : ''
-                      }`}
-                    >
-                      ▾
-                    </span>
-                  </div>
-                </button>
-
-                <AnimatePresence initial={false}>
-                  {open ? (
-                    <motion.div
-                      key="body"
-                      initial={{ height: 0, opacity: 0 }}
-                      animate={{ height: 'auto', opacity: 1 }}
-                      exit={{ height: 0, opacity: 0 }}
-                      transition={{ duration: 0.22, ease: 'easeOut' }}
-                      className="overflow-hidden"
-                    >
-                      <div className="border-t border-[var(--color-border)] bg-gradient-to-b from-[var(--color-primary-soft)]/40 to-white px-4 py-4 sm:px-5">
-                        <p className="mb-3 text-xs font-semibold uppercase tracking-[0.08em] text-[var(--color-primary)]">
-                          Berilgan mahsulotlar
-                        </p>
-                        <div className="overflow-hidden rounded-xl border border-[var(--color-border)] bg-white">
-                          <div className="hidden grid-cols-[1.4fr_0.7fr_0.9fr] gap-2 border-b border-[var(--color-border)] bg-stone-50 px-3 py-2 text-[11px] font-semibold uppercase tracking-wide text-[var(--color-muted)] sm:grid">
-                            <span>Mahsulot</span>
-                            <span>Miqdor</span>
-                            <span className="text-right">Summa</span>
-                          </div>
-                          <ul className="divide-y divide-[var(--color-border)]">
-                            {g.lines.map((r) => {
-                              const item = itemById.get(r.item_id)
-                              return (
-                                <li
-                                  key={r.id}
-                                  className="grid gap-1 px-3 py-3 text-sm sm:grid-cols-[1.4fr_0.7fr_0.9fr] sm:items-center sm:gap-2"
-                                >
-                                  <span className="font-medium text-[var(--color-ink)]">
-                                    {item?.name ?? `#${r.item_id}`}
-                                  </span>
-                                  <span className="text-[var(--color-muted)]">
-                                    <span className="sm:hidden">Miqdor: </span>
-                                    {formatQty(r.total_qty, item?.unit)}
-                                  </span>
-                                  <span className="font-semibold text-[var(--color-ink)] sm:text-right">
-                                    <span className="font-normal text-[var(--color-muted)] sm:hidden">
-                                      Summa:{' '}
-                                    </span>
-                                    {formatMoney(r.total_amount)}
-                                  </span>
-                                </li>
-                              )
-                            })}
-                          </ul>
-                          <div className="flex items-center justify-between border-t border-[var(--color-border)] bg-stone-50 px-3 py-2.5 text-sm">
-                            <span className="text-[var(--color-muted)]">
-                              Jami berilgan
-                            </span>
-                            <span className="font-display font-bold text-[var(--color-accent)]">
-                              {formatMoney(g.totalAmount)}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-                    </motion.div>
-                  ) : null}
-                </AnimatePresence>
-              </article>
-            )
-          })}
-        </div>
-      )}
-    </div>
-  )
-}
-
-const ORDER_OUT_PAYMENTS = [
-  { value: 'cash', label: 'Naqd' },
-  { value: 'transfer', label: "O'tkazma" },
-  { value: 'nasiya', label: 'Nasiya' },
-]
-
-function OrderOutFormTab() {
-  const qc = useQueryClient()
-  const [phone, setPhone] = useState('')
-  const [debouncedSearch, setDebouncedSearch] = useState('')
-  const [selectedOrder, setSelectedOrder] = useState<Order | null>(null)
-  const [lines, setLines] = useState<OutLine[]>([emptyOutLine()])
-  const [totalOverride, setTotalOverride] = useState('')
-  const [totalManual, setTotalManual] = useState(false)
-  const [paymentType, setPaymentType] = useState('cash')
-  const [paidRaw, setPaidRaw] = useState('')
-  const [paidManual, setPaidManual] = useState(false)
-  const [notes, setNotes] = useState('')
-  const [formError, setFormError] = useState('')
-  const [nakladnoy, setNakladnoy] = useState<NakladnoyData | null>(null)
-
-  const { data: receiptSettings } = useQuery({
-    queryKey: ['settings', 'receipt'],
-    queryFn: fetchReceiptSettings,
-  })
-
-  useEffect(() => {
-    const t = setTimeout(() => setDebouncedSearch(phone.trim()), 300)
-    return () => clearTimeout(t)
-  }, [phone])
-
-  const { data: items, isLoading: itemsLoading } = useQuery({
-    queryKey: ['warehouse', 'items'],
-    queryFn: fetchWarehouseItems,
-  })
-
-  const {
-    data: orderOptions,
-    isLoading: ordersLoading,
-    isFetching: searchLoading,
-    error: searchError,
-  } = useQuery({
-    queryKey: ['orders', 'warehouse-out', debouncedSearch],
-    queryFn: () =>
-      fetchOrders(
-        debouncedSearch
-          ? { status: 'new_measurement', search: debouncedSearch, limit: 100 }
-          : { status: 'new_measurement', limit: 100 },
-      ),
-  })
-
-  const activeItems = useMemo(
-    () => (items ?? []).filter((i) => i.is_active),
-    [items],
-  )
-
-  function resetOutForm() {
-    setLines([emptyOutLine()])
-    setTotalManual(false)
-    setTotalOverride('')
-    setPaymentType('cash')
-    setPaidRaw('')
-    setPaidManual(false)
-    setNotes('')
-    setFormError('')
-  }
-
-  function pickOrder(order: Order) {
-    resetOutForm()
-    setSelectedOrder(order)
-  }
-
-  function closeOutModal() {
-    setSelectedOrder(null)
-    resetOutForm()
-  }
-
-  const computedTotal = useMemo(() => {
-    return lines.reduce((sum, line) => {
-      if (line.line_manual) {
-        return sum + (Number(line.line_total) || 0)
-      }
-      return sum + lineCalcTotal(line.qty, line.unit_price)
-    }, 0)
-  }, [lines])
-
-  const displayTotal = totalManual
-    ? Number(totalOverride) || 0
-    : computedTotal
-
-  const isNasiya = paymentType === 'nasiya'
-  const paidAmount = isNasiya
-    ? 0
-    : paidManual
-      ? Number(paidRaw) || 0
-      : displayTotal
-  const debtAmount = Math.max(0, displayTotal - paidAmount)
-
-  useEffect(() => {
-    if (!totalManual) {
-      setTotalOverride(computedTotal > 0 ? String(Math.round(computedTotal)) : '')
-    }
-  }, [computedTotal, totalManual])
-
-  const mut = useMutation({
-    mutationFn: async () => {
-      if (!selectedOrder) throw new Error('Buyurtmani tanlang')
-      const payloadLines = lines
-        .map((line) => {
-          const itemId = Number(line.item_id)
-          const qty = Number(String(line.qty).replace(',', '.'))
-          const unitPrice = Number(line.unit_price) || 0
-          const lineTotal = line.line_manual
-            ? Number(line.line_total) || 0
-            : lineCalcTotal(line.qty, line.unit_price)
-          return {
-            item_id: itemId,
-            qty,
-            unit_price: unitPrice,
-            line_total: lineTotal,
-          }
-        })
-        .filter((l) => l.item_id && l.qty > 0)
-      if (payloadLines.length === 0) {
-        throw new Error("Kamida bitta mahsulot va miqdor kiriting")
-      }
-      for (const line of payloadLines) {
-        if (!Number.isFinite(line.qty) || line.qty <= 0) {
-          throw new Error("Miqdor 0 dan katta bo'lishi kerak (masalan 0.5)")
-        }
-      }
-      return createOrderStockOut({
-        order_id: selectedOrder.id,
-        lines: payloadLines,
-        total_amount: totalManual ? displayTotal : null,
-        payment_type: paymentType,
-        paid_amount: paidAmount,
-        notes: notes.trim() || undefined,
-      })
-    },
-    onSuccess: (res) => {
-      const ord = selectedOrder
-      const itemMap = new Map(activeItems.map((i) => [i.id, i]))
-      setNakladnoy({
-        receipt_number: res.receipt_number,
-        date: new Date().toISOString(),
-        client_name:
-          ord?.client_name ?? ord?.client?.full_name ?? `Buyurtma #${ord?.order_number ?? ''}`,
-        client_phone: ord?.client_phone ?? ord?.client?.phone ?? undefined,
-        brigade_name:
-          ord?.brigade_name ??
-          ord?.assigned_brigade?.name ??
-          ord?.external_brigade_leader ??
-          ord?.external_brigade_name ??
-          undefined,
-        items: res.movements.map((m) => {
-          const it = itemMap.get(m.item_id)
-          return {
-            name: it?.name ?? `Mahsulot #${m.item_id}`,
-            qty: m.total_qty,
-            unit: it?.unit ?? 'dona',
-            unit_price: m.unit_price,
-            total: m.total_amount,
-          }
-        }),
-        total_amount: res.total_amount,
-        paid_amount: res.paid_amount,
-        debt_amount: res.debt_amount,
-      })
-      closeOutModal()
-      void qc.invalidateQueries({ queryKey: ['warehouse'] })
-      void qc.invalidateQueries({ queryKey: ['orders'] })
-      void qc.invalidateQueries({ queryKey: ['debts'] })
-    },
-    onError: (err) => setFormError(extractErrorMessage(err)),
-  })
-
-  function updateLine(key: string, patch: Partial<OutLine>) {
-    setLines((prev) =>
-      prev.map((line) => {
-        if (line.key !== key) return line
-        const next = { ...line, ...patch }
-        const qtyOrPriceChanged =
-          ('qty' in patch || 'unit_price' in patch) && !('line_total' in patch)
-        if (qtyOrPriceChanged && !next.line_manual) {
-          const total = lineCalcTotal(next.qty, next.unit_price)
-          next.line_total = total > 0 ? String(total) : ''
-        }
-        return next
-      }),
-    )
-  }
-
-  function onPickItem(key: string, itemId: string) {
-    const item = activeItems.find((i) => String(i.id) === itemId)
-    const unitPrice = item
-      ? String(Math.round(Number(item.sell_price) || 0))
-      : ''
-    setLines((prev) =>
-      prev.map((line) => {
-        if (line.key !== key) return line
-        const next: OutLine = {
-          ...line,
-          item_id: itemId,
-          unit_price: unitPrice,
-          line_manual: false,
-        }
-        const total = lineCalcTotal(next.qty, next.unit_price)
-        next.line_total = total > 0 ? String(total) : ''
-        return next
-      }),
-    )
-  }
-
-  return (
-    <div className="space-y-6">
-      <Card title="Buyurtmalar">
-        <div className="space-y-3">
-          <div className="relative max-w-md">
-            <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-[var(--color-muted)]">
-              <IconSearch size={16} />
-            </span>
-            <input
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              placeholder="Telefon, ism yoki buyurtma raqami"
-              className="w-full rounded-xl border border-[var(--color-border)] bg-white py-2.5 pl-10 pr-3 text-sm outline-none focus:border-[var(--color-accent)] focus:ring-2 focus:ring-[var(--color-accent-soft)]"
-            />
-          </div>
-
-          {searchError ? (
-            <p className="text-sm text-[var(--color-danger)]">
-              {extractErrorMessage(searchError)}
-            </p>
-          ) : null}
-
-          {ordersLoading ? (
-            <Spinner label="Buyurtmalar yuklanmoqda..." />
-          ) : (orderOptions?.length ?? 0) === 0 ? (
-            <EmptyState
-              title={
-                debouncedSearch ? 'Buyurtma topilmadi' : "Hali buyurtma yo'q"
-              }
-            />
-          ) : (
-            <OrderPickList
-              orders={orderOptions!}
-              selectedId={selectedOrder?.id ?? null}
-              loading={searchLoading}
-              onPick={pickOrder}
-            />
-          )}
-        </div>
-      </Card>
-
       <Modal
-        open={selectedOrder != null}
-        onClose={closeOutModal}
+        open={viewItemId != null}
+        onClose={() => setViewItemId(null)}
+        size="lg"
         title={
-          selectedOrder
-            ? `Chiqim · #${selectedOrder.order_number}`
-            : 'Mahsulotlar chiqimi'
+          viewItem
+            ? `${viewItem.name} · kirim tarixi`
+            : viewItemId != null
+              ? `#${viewItemId} · kirim tarixi`
+              : 'Kirim tarixi'
         }
-        size="xl"
         footer={
-          <>
-            <p className="mr-auto text-sm font-medium">
-              Jami: {formatMoney(displayTotal)}
-              {isNasiya ? (
-                <span className="ml-2 text-amber-800">· Nasiya</span>
-              ) : null}
-            </p>
-            <Button variant="secondary" onClick={closeOutModal}>
-              Yopish
-            </Button>
-            <Button
-              loading={mut.isPending}
-              disabled={itemsLoading || !selectedOrder}
-              onClick={() => {
-                setFormError('')
-                mut.mutate()
-              }}
-            >
-              Chiqimni saqlash
-            </Button>
-          </>
+          <Button
+            variant="secondary"
+            type="button"
+            onClick={() => setViewItemId(null)}
+          >
+            Yopish
+          </Button>
         }
       >
-        {selectedOrder ? (
-          <div className="space-y-5">
-            <div className="rounded-2xl border border-[var(--color-border)] bg-gradient-to-b from-white to-[var(--color-primary-soft)] p-4">
-              <p className="text-sm font-semibold">
-                Buyurtma #{selectedOrder.order_number}
-              </p>
-              <p className="text-sm text-[var(--color-ink)]">
-                {selectedOrder.client_name ?? `Mijoz #${selectedOrder.client_id}`}
-              </p>
-              <p className="text-sm text-[var(--color-muted)]">
-                {selectedOrder.client_phone ?? '—'}
-                {selectedOrder.client_address
-                  ? ` · ${selectedOrder.client_address}`
-                  : ''}
-              </p>
-              <p className="mt-1 text-xs text-[var(--color-muted)]">
-                {selectedOrder.style_name
-                  ? `Fason: ${selectedOrder.style_name}`
-                  : 'Fason: —'}
-                {selectedOrder.measurements_summary
-                  ? ` · O'lchov: ${selectedOrder.measurements_summary}`
-                  : ''}
-                {` · ${formatDate(selectedOrder.scheduled_start_date)} — ${formatDate(selectedOrder.target_completion_date)}`}
-              </p>
-            </div>
-
-            <div className="space-y-3">
-              <p className="text-sm font-medium text-[var(--color-ink)]">
-                Mahsulotlar
-              </p>
-              {lines.map((line, idx) => {
-                const item = activeItems.find((i) => String(i.id) === line.item_id)
-                return (
-                  <div
-                    key={line.key}
-                    className="grid grid-cols-2 gap-2.5 rounded-xl border border-[var(--color-border)] bg-white p-3 lg:grid-cols-[1.4fr_0.75fr_0.9fr_0.95fr_auto] lg:gap-3"
-                  >
-                    <div className="col-span-2 flex items-end gap-2 lg:col-span-1">
-                      <div className="min-w-0 flex-1">
-                        <Select
-                          label={`Mahsulot #${idx + 1}`}
-                          value={line.item_id}
-                          onChange={(e) => onPickItem(line.key, e.target.value)}
-                        >
-                          <option value="">Tanlang</option>
-                          {activeItems.map((i) => (
-                            <option key={i.id} value={i.id}>
-                              {i.name} ({formatQty(i.stock_qty, i.unit)})
-                            </option>
-                          ))}
-                        </Select>
-                      </div>
-                      <div className="lg:hidden">
-                        <IconButton
-                          label="O'chirish"
-                          tone="danger"
-                          disabled={lines.length <= 1}
-                          onClick={() =>
-                            setLines((prev) =>
-                              prev.filter((l) => l.key !== line.key),
-                            )
-                          }
-                        >
-                          <IconTrash size={16} />
-                        </IconButton>
-                      </div>
+        {viewMovements.length === 0 ? (
+          <EmptyState title="Bu mahsulot uchun kirim yo‘q" />
+        ) : (
+          <ul className="space-y-3">
+            {viewMovements.map((m) => {
+              const supplier =
+                m.supplier_id != null
+                  ? supplierById.get(m.supplier_id)
+                  : undefined
+              const debt = Number(m.debt_amount) || 0
+              const pay =
+                m.payment_type === 'nasiya'
+                  ? 'Nasiya'
+                  : m.payment_type === 'transfer'
+                    ? "O'tkazma"
+                    : m.payment_type === 'cash'
+                      ? 'Naqd'
+                      : m.payment_type || '—'
+              return (
+                <li
+                  key={m.id}
+                  className="rounded-xl border border-[var(--color-border)] bg-white px-3.5 py-3 sm:px-4"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0 space-y-1">
+                      <p className="text-sm font-semibold text-[var(--color-ink)]">
+                        {formatDateTime(m.created_at)}
+                      </p>
+                      <p className="text-xs text-[var(--color-muted)]">
+                        {supplier?.name ??
+                          (m.supplier_id != null
+                            ? `#${m.supplier_id}`
+                            : 'Yetkazib beruvchi yo‘q')}
+                        {m.receipt_number ? ` · #${m.receipt_number}` : ''}
+                      </p>
                     </div>
-                    <Input
-                      label={item ? `Miqdor (${item.unit})` : 'Miqdor'}
-                      type="number"
-                      step="0.01"
-                      min={0}
-                      value={line.qty}
-                      onChange={(e) =>
-                        updateLine(line.key, {
-                          qty: e.target.value,
-                          line_manual: false,
-                        })
-                      }
-                      placeholder="0.5"
-                    />
-                    <MoneyInput
-                      label={
-                        item?.unit === 'dona'
-                          ? 'Narx (dona)'
-                          : item?.unit === 'metr'
-                            ? "Narx (o'lchov)"
-                            : 'Narx'
-                      }
-                      value={line.unit_price}
-                      onValueChange={(raw) =>
-                        updateLine(line.key, {
-                          unit_price: raw,
-                          line_manual: false,
-                        })
-                      }
-                    />
-                    <div className="col-span-2 lg:col-span-1">
-                      <MoneyInput
-                        label="Umumiy narx"
-                        value={line.line_total}
-                        onValueChange={(raw) => {
-                          const qty =
-                            Number(String(line.qty).replace(',', '.')) || 0
-                          const total = Number(raw) || 0
-                          const nextPrice =
-                            qty > 0
-                              ? String(Math.round(total / qty))
-                              : line.unit_price
-                          updateLine(line.key, {
-                            line_total: raw,
-                            line_manual: true,
-                            unit_price: nextPrice,
-                          })
+                    <RowActions>
+                      <IconButton
+                        label="Tahrirlash"
+                        onClick={() => {
+                          setViewItemId(null)
+                          setEditItem(m)
                         }}
-                      />
-                    </div>
-                    <div className="hidden items-end lg:flex">
+                      >
+                        <IconEdit size={16} />
+                      </IconButton>
                       <IconButton
                         label="O'chirish"
                         tone="danger"
-                        disabled={lines.length <= 1}
-                        onClick={() =>
-                          setLines((prev) =>
-                            prev.filter((l) => l.key !== line.key),
-                          )
-                        }
+                        onClick={() => {
+                          setViewItemId(null)
+                          setDeleteItem(m)
+                        }}
                       >
                         <IconTrash size={16} />
                       </IconButton>
+                    </RowActions>
+                  </div>
+                  <div className="mt-3 grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
+                    <div>
+                      <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--color-muted)]">
+                        Miqdor
+                      </p>
+                      <p className="font-medium">
+                        {formatQty(m.total_qty, viewItem?.unit)}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--color-muted)]">
+                        Narx
+                      </p>
+                      <p className="font-medium">{formatMoney(m.unit_price)}</p>
+                    </div>
+                    <div>
+                      <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--color-muted)]">
+                        Summa
+                      </p>
+                      <p className="font-medium">{formatMoney(m.total_amount)}</p>
+                    </div>
+                    <div>
+                      <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--color-muted)]">
+                        To‘lov
+                      </p>
+                      <div className="flex flex-wrap items-center gap-1.5 font-medium">
+                        <span>{pay}</span>
+                        {debt > 0 ? (
+                          <Badge tone="warning">{formatMoney(debt)}</Badge>
+                        ) : null}
+                      </div>
                     </div>
                   </div>
-                )
-              })}
-
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                onClick={() => setLines((prev) => [...prev, emptyOutLine()])}
-              >
-                <span className="inline-flex items-center gap-1">
-                  <IconPlus size={14} /> Mahsulot qo&apos;shish
-                </span>
-              </Button>
-
-              <div className="grid gap-3 rounded-xl border border-[var(--color-border)] bg-stone-50/80 p-3 sm:grid-cols-2">
-                <div>
-                  <p className="text-xs text-[var(--color-muted)]">
-                    Hisoblangan jami
-                  </p>
-                  <p className="text-lg font-semibold">
-                    {formatMoney(computedTotal)}
-                  </p>
-                </div>
-                <MoneyInput
-                  label="Umumiy summa (ixtiyoriy o'zgartirish)"
-                  value={totalOverride}
-                  onValueChange={(raw) => {
-                    setTotalManual(true)
-                    setTotalOverride(raw)
-                  }}
-                />
-                {totalManual ? (
-                  <button
-                    type="button"
-                    className="text-left text-xs text-[var(--color-accent)] sm:col-span-2"
-                    onClick={() => {
-                      setTotalManual(false)
-                      setTotalOverride(
-                        computedTotal > 0
-                          ? String(Math.round(computedTotal))
-                          : '',
-                      )
-                    }}
-                  >
-                    Hisoblangan summaga qaytarish
-                  </button>
-                ) : null}
-              </div>
-
-              <div className="grid gap-3 rounded-xl border border-[var(--color-border)] bg-white p-3 sm:grid-cols-2">
-                <Select
-                  label="To'lov usuli"
-                  value={paymentType}
-                  onChange={(e) => {
-                    const next = e.target.value
-                    setPaymentType(next)
-                    if (next === 'nasiya') {
-                      setPaidManual(false)
-                      setPaidRaw('')
-                    }
-                  }}
-                >
-                  {ORDER_OUT_PAYMENTS.map((o) => (
-                    <option key={o.value} value={o.value}>
-                      {o.label}
-                    </option>
-                  ))}
-                </Select>
-                {isNasiya ? (
-                  <div className="flex items-end">
-                    <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                      Nasiya: to‘lov 0 · qarz {formatMoney(displayTotal)}.
-                      Mijoz qarz daftariga yoziladi.
-                    </p>
-                  </div>
-                ) : (
-                  <MoneyInput
-                    label="Qabul qilingan to'lov"
-                    value={paidManual ? paidRaw : String(displayTotal || '')}
-                    onValueChange={(raw) => {
-                      setPaidManual(true)
-                      setPaidRaw(raw)
-                    }}
-                  />
-                )}
-                {!isNasiya && paidManual ? (
-                  <button
-                    type="button"
-                    className="text-left text-xs text-[var(--color-accent)] sm:col-span-2"
-                    onClick={() => {
-                      setPaidManual(false)
-                      setPaidRaw('')
-                    }}
-                  >
-                    To‘liq summaga qaytarish
-                  </button>
-                ) : null}
-                {debtAmount > 0 ? (
-                  <p className="text-xs text-amber-800 sm:col-span-2">
-                    Qarz qoladi: {formatMoney(debtAmount)}
-                  </p>
-                ) : null}
-              </div>
-
-              <Input
-                label="Izoh"
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder="Ixtiyoriy"
-              />
-
-              {(formError || mut.isError) && (
-                <p className="text-sm text-[var(--color-danger)]">
-                  {formError || extractErrorMessage(mut.error)}
-                </p>
-              )}
-            </div>
-          </div>
-        ) : null}
+                </li>
+              )
+            })}
+          </ul>
+        )}
       </Modal>
 
-      <NakladnoyPrintModal
-        open={nakladnoy != null}
-        onClose={() => setNakladnoy(null)}
-        data={nakladnoy}
-        settings={receiptSettings}
+      <StockInModal
+        open={createOpen}
+        items={activeItems}
+        suppliers={suppliers ?? []}
+        loadingItems={itemsLoading || suppliersLoading}
+        onClose={() => setCreateOpen(false)}
+        onSuccess={() => {
+          setCreateOpen(false)
+          void qc.invalidateQueries({ queryKey: ['warehouse'] })
+        }}
       />
-    </div>
-  )
-}
 
-function OrderPickList({
-  orders,
-  selectedId,
-  loading,
-  onPick,
-}: {
-  orders: Order[]
-  selectedId: number | null
-  loading?: boolean
-  onPick: (order: Order) => void
-}) {
-  return (
-    <div className="relative">
-      {loading ? (
-        <p className="mb-2 text-xs text-[var(--color-muted)]">Yangilanmoqda...</p>
+      <StockInModal
+        open={editItem != null}
+        initial={editItem}
+        items={activeItems}
+        suppliers={suppliers ?? []}
+        loadingItems={itemsLoading || suppliersLoading}
+        onClose={() => setEditItem(null)}
+        onSuccess={() => {
+          setEditItem(null)
+          void qc.invalidateQueries({ queryKey: ['warehouse'] })
+        }}
+      />
+
+      <ConfirmModal
+        open={deleteItem != null}
+        title="Kirimni o‘chirish"
+        message={
+          deleteItem
+            ? `${itemById.get(deleteItem.item_id)?.name ?? 'Kirim'} o‘chirilsinmi? Zaxira kamayadi.`
+            : ''
+        }
+        confirmLabel="O‘chirish"
+        loading={deleteMut.isPending}
+        onClose={() => setDeleteItem(null)}
+        onConfirm={() => {
+          if (deleteItem) deleteMut.mutate(deleteItem.id)
+        }}
+      />
+      {deleteMut.isError ? (
+        <p className="text-sm text-[var(--color-danger)]">
+          {extractErrorMessage(deleteMut.error)}
+        </p>
       ) : null}
-      <ul className="max-h-[28rem] space-y-1.5 overflow-y-auto rounded-2xl border border-[var(--color-border)] bg-stone-50/60 p-2">
-        {orders.map((o) => {
-          const active = selectedId === o.id
-          return (
-            <li key={o.id}>
-              <button
-                type="button"
-                className={`flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left transition ${
-                  active
-                    ? 'border border-[var(--color-accent)] bg-white shadow-sm'
-                    : 'border border-transparent bg-white/80 hover:border-[var(--color-border)] hover:bg-white'
-                }`}
-                onClick={() => onPick(o)}
-              >
-                <span className="min-w-0">
-                  <span className="block truncate font-medium">
-                    #{o.order_number} · {o.client_name ?? `Mijoz #${o.client_id}`}
-                  </span>
-                  <span className="block truncate text-xs text-[var(--color-muted)]">
-                    {o.client_phone ?? '—'}
-                    {o.style_name ? ` · ${o.style_name}` : ''}
-                    {o.brigade_name ? ` · ${o.brigade_name}` : ''}
-                  </span>
-                </span>
-                <Badge tone="info">{ORDER_STATUS_LABELS[o.status]}</Badge>
-              </button>
-            </li>
-          )
-        })}
-      </ul>
     </div>
   )
 }
 
 function StockInModal({
   open,
+  initial,
   items,
+  suppliers,
   loadingItems,
   onClose,
   onSuccess,
 }: {
   open: boolean
+  initial?: StockMovement | null
   items: WarehouseItem[]
+  suppliers: Supplier[]
   loadingItems: boolean
   onClose: () => void
   onSuccess: () => void
 }) {
+  const isEdit = initial != null
   const [itemId, setItemId] = useState('')
+  const [supplierId, setSupplierId] = useState('')
   const [qty, setQty] = useState('')
+  const [inPrice, setInPrice] = useState('')
+  const [outPrice, setOutPrice] = useState('')
+  const [paymentType, setPaymentType] = useState('cash')
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
+  const [hydrated, setHydrated] = useState(false)
 
   const selected = items.find((i) => String(i.id) === itemId)
+  const totalAmount = Math.round(
+    (Number(qty) || 0) * (Number(inPrice) || 0),
+  )
+  const isNasiya = paymentType === 'nasiya'
 
   useEffect(() => {
-    if (!open) return
-    setItemId('')
-    setQty('')
+    if (!open) {
+      setHydrated(false)
+      return
+    }
+    if (initial) {
+      setItemId(String(initial.item_id))
+      setSupplierId(initial.supplier_id != null ? String(initial.supplier_id) : '')
+      setQty(String(Number(initial.total_qty) || ''))
+      setInPrice(String(Math.round(Number(initial.unit_price) || 0)))
+      const item = items.find((i) => i.id === initial.item_id)
+      setOutPrice(String(Math.round(Number(item?.sell_price) || 0)))
+      setPaymentType(initial.payment_type || 'cash')
+    } else {
+      setItemId('')
+      setSupplierId('')
+      setQty('')
+      setInPrice('')
+      setOutPrice('')
+      setPaymentType('cash')
+    }
     setError('')
     setSaving(false)
-  }, [open])
+    setHydrated(true)
+  }, [open, initial, items])
+
+  useEffect(() => {
+    if (!open || !hydrated || isEdit) return
+    if (!selected) {
+      setInPrice('')
+      setOutPrice('')
+      return
+    }
+    setInPrice(String(Math.round(Number(selected.cost_price) || 0)))
+    setOutPrice(String(Math.round(Number(selected.sell_price) || 0)))
+  }, [selected, open, hydrated, isEdit])
 
   async function submit(e: React.FormEvent) {
     e.preventDefault()
@@ -1149,35 +705,61 @@ function StockInModal({
       setError('Mahsulotni tanlang')
       return
     }
+    const supplier = suppliers.find((s) => String(s.id) === supplierId)
+    if (!supplier) {
+      setError('Yetkazib beruvchini tanlang')
+      return
+    }
     const totalQty = Number(qty)
     if (!Number.isFinite(totalQty) || totalQty <= 0) {
       setError("Miqdor 0 dan katta bo'lishi kerak")
       return
     }
-
-    setSaving(true)
-    const body = {
-      movement_type: 'in_factory',
-      item_id: item.id,
-      input_qty: totalQty,
-      waste_qty: 0,
-      total_qty: totalQty,
-      unit_price: 0,
-      total_amount: 0,
-      paid_amount: 0,
-      debt_amount: 0,
-      payment_type: 'cash',
+    const unitPrice = Number(inPrice) || 0
+    const sellPrice = Number(outPrice) || 0
+    if (unitPrice < 0 || sellPrice < 0) {
+      setError('Narx manfiy bo‘lishi mumkin emas')
+      return
     }
 
+    setSaving(true)
     try {
-      await withOfflineQueue(
-        'Kirim',
-        '/warehouse/movements',
-        'POST',
-        body,
-        (clientRequestId) =>
-          createStockMovement({ ...body, client_request_id: clientRequestId }),
-      )
+      if (isEdit && initial) {
+        await updateStockMovement(initial.id, {
+          item_id: item.id,
+          supplier_id: supplier.id,
+          input_qty: totalQty,
+          total_qty: totalQty,
+          unit_price: unitPrice,
+          total_amount: Math.round(totalQty * unitPrice),
+          sell_price: sellPrice,
+        })
+      } else {
+        const total = Math.round(totalQty * unitPrice)
+        const nasiya = paymentType === 'nasiya'
+        const body = {
+          movement_type: 'in_factory',
+          item_id: item.id,
+          supplier_id: supplier.id,
+          input_qty: totalQty,
+          waste_qty: 0,
+          total_qty: totalQty,
+          unit_price: unitPrice,
+          total_amount: total,
+          paid_amount: nasiya ? 0 : total,
+          debt_amount: nasiya ? total : 0,
+          payment_type: paymentType,
+          sell_price: sellPrice,
+        }
+        await withOfflineQueue(
+          'Kirim',
+          '/warehouse/movements',
+          'POST',
+          body,
+          (clientRequestId) =>
+            createStockMovement({ ...body, client_request_id: clientRequestId }),
+        )
+      }
       onSuccess()
     } catch (err) {
       setError(extractErrorMessage(err))
@@ -1190,14 +772,14 @@ function StockInModal({
     <Modal
       open={open}
       onClose={onClose}
-      title="Yangi kirim"
+      title={isEdit ? 'Kirimni tahrirlash' : 'Yangi kirim'}
       footer={
         <>
           <Button variant="secondary" type="button" onClick={onClose}>
             Bekor qilish
           </Button>
           <Button type="submit" form="stock-in-form" loading={saving}>
-            Kirim qilish
+            {isEdit ? 'Saqlash' : 'Kirim qilish'}
           </Button>
         </>
       }
@@ -1223,6 +805,20 @@ function StockInModal({
               </option>
             ))}
           </Select>
+          <Select
+            label="Yetkazib beruvchi"
+            value={supplierId}
+            onChange={(e) => setSupplierId(e.target.value)}
+            required
+          >
+            <option value="">Tanlang</option>
+            {suppliers.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+                {s.phone ? ` · ${s.phone}` : ''}
+              </option>
+            ))}
+          </Select>
           <Input
             label={selected ? `Miqdor (${selected.unit})` : 'Miqdor'}
             type="number"
@@ -1232,13 +828,67 @@ function StockInModal({
             onChange={(e) => setQty(e.target.value)}
             required
           />
+          <div className="grid gap-3 sm:grid-cols-2">
+            <MoneyInput
+              label="Kirim narxi"
+              value={inPrice}
+              onValueChange={setInPrice}
+            />
+            <MoneyInput
+              label="Chiqim narxi"
+              value={outPrice}
+              onValueChange={setOutPrice}
+            />
+          </div>
+          {!isEdit && (
+            <div className="space-y-2 border-t border-[var(--color-border)] pt-3">
+              <div className="flex items-center justify-between text-sm">
+                <span className="text-[var(--color-muted)]">Jami</span>
+                <span className="font-semibold">{formatMoney(totalAmount)}</span>
+              </div>
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--color-muted)]">
+                To‘lov
+              </p>
+              <div className="grid grid-cols-3 gap-1.5">
+                {KIRIM_PAYMENTS.map((p) => {
+                  const active = paymentType === p.value
+                  return (
+                    <button
+                      key={p.value}
+                      type="button"
+                      onClick={() => setPaymentType(p.value)}
+                      className={`rounded-xl border-2 px-2 py-2 text-xs font-semibold sm:text-sm ${
+                        active
+                          ? 'border-[var(--color-accent)] bg-[var(--color-accent-soft)] text-[var(--color-accent)]'
+                          : 'border-[var(--color-border)] bg-white text-[var(--color-ink)]'
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  )
+                })}
+              </div>
+              {isNasiya ? (
+                <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                  Nasiya: yetkazib beruvchiga qarz {formatMoney(totalAmount)}.
+                  Keyin Nasiya bo‘limidan to‘lab borasiz.
+                </p>
+              ) : (
+                <p className="text-xs text-[var(--color-muted)]">
+                  {paymentType === 'transfer' ? "O'tkazma" : 'Naqd'} — to‘liq to‘langan.
+                </p>
+              )}
+            </div>
+          )}
           {items.length === 0 && (
             <p className="text-sm text-amber-800">
               Avval Katalog → Mahsulotlar bo&apos;limida mahsulot yarating.
             </p>
           )}
-          {error && (
-            <p className="text-sm text-[var(--color-danger)]">{error}</p>
+          {suppliers.length === 0 && (
+            <p className="text-sm text-amber-800">
+              Avval Ombor → Yetkazib beruvchilar bo&apos;limida yozuv qo&apos;shing.
+            </p>
           )}
         </form>
       )}
@@ -1253,25 +903,420 @@ export function WarehouseNasiyaPage() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-4 sm:space-y-6">
       <PageHeader
         title="Nasiya"
-        subtitle="Ombor chiqimi va sotuvdagi mijoz qarzlari, to'lovlarni qayd etish."
+        subtitle="Ombor chiqimi va sotuvdagi mijoz qarzlari. Yetkazib beruvchi nasiyasi — Ombor → Yetkazib beruvchilar."
       />
-      <DebtsTab title="Nasiya daftari" />
+      <DebtsTab title="Mijoz nasiyasi" />
     </div>
   )
 }
 
-export function WarehouseJournalPage() {
-  return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Kunlik harakat jurnali"
-        subtitle="Bugungi ombor harakatlari va nakladnoylar."
+export function SupplierDebtsTab({ embedded = false }: { embedded?: boolean }) {
+  const { data, isLoading, error } = useQuery({
+    queryKey: ['supplier-debts'],
+    queryFn: () => fetchSupplierDebts(true),
+  })
+  const [selected, setSelected] = useState<SupplierDebt | null>(null)
+  const [debtTab, setDebtTab] = useState('pay')
+
+  const table = useClientTable({
+    rows: data ?? [],
+    filterFns: {
+      supplier: (d, v) =>
+        (d.supplier_name || '').toLowerCase().includes(v.toLowerCase()),
+      phone: (d, v) =>
+        (d.supplier_phone || '').toLowerCase().includes(v.toLowerCase()),
+      item: (d, v) =>
+        (d.receipt_number || '').toLowerCase().includes(v.toLowerCase()) ||
+        (d.item_name || '').toLowerCase().includes(v.toLowerCase()),
+    },
+    sortFns: {
+      supplier: (a, b) =>
+        (a.supplier_name || '').localeCompare(b.supplier_name || ''),
+      remaining: (a, b) => a.remaining_amount - b.remaining_amount,
+    },
+    defaultSortKey: 'remaining',
+    defaultSortDir: 'desc',
+  })
+
+  useEffect(() => {
+    if (!selected || !data) return
+    const fresh = data.find((d) => d.id === selected.id)
+    if (!fresh || fresh.is_paid_off) {
+      setSelected(null)
+      return
+    }
+    if (fresh.remaining_amount !== selected.remaining_amount) {
+      setSelected(fresh)
+    }
+  }, [data, selected])
+
+  function openDebt(debt: SupplierDebt, tab: 'pay' | 'history' = 'pay') {
+    setDebtTab(tab)
+    setSelected(debt)
+  }
+
+  const body = (
+    <>
+      {isLoading ? (
+        <Spinner />
+      ) : error ? (
+        <p className="text-[var(--color-danger)]">{extractErrorMessage(error)}</p>
+      ) : (data ?? []).length === 0 ? (
+        <EmptyState title="To‘lanmagan yetkazib beruvchi qarzlari yo‘q" />
+      ) : table.rows.length === 0 ? (
+        <EmptyState
+          title="Filter bo‘yicha topilmadi"
+          action={
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => table.clearFilters()}
+            >
+              Filtrni tozalash
+            </Button>
+          }
+        />
+      ) : (
+        <DataTable>
+          <DataTableHead>
+            <tr>
+              <FilterTh
+                label="Yetkazib beruvchi"
+                active={!!table.filters.supplier}
+                open={table.openFilter === 'supplier'}
+                onToggle={() => table.toggleFilter('supplier')}
+              >
+                <Input
+                  value={table.filters.supplier ?? ''}
+                  onChange={(e) => table.setFilter('supplier', e.target.value)}
+                  placeholder="Nomi..."
+                />
+                <div className="mt-1">
+                  <SortTh
+                    label="Saralash"
+                    sortKey="supplier"
+                    activeKey={table.sortKey}
+                    dir={table.sortDir}
+                    onSort={table.onSort}
+                    inline
+                  />
+                </div>
+              </FilterTh>
+              <FilterTh
+                label="Telefon"
+                active={!!table.filters.phone}
+                open={table.openFilter === 'phone'}
+                onToggle={() => table.toggleFilter('phone')}
+              >
+                <Input
+                  value={table.filters.phone ?? ''}
+                  onChange={(e) => table.setFilter('phone', e.target.value)}
+                  placeholder="Telefon..."
+                />
+              </FilterTh>
+              <FilterTh
+                label="Kirim / mahsulot"
+                active={!!table.filters.item}
+                open={table.openFilter === 'item'}
+                onToggle={() => table.toggleFilter('item')}
+              >
+                <Input
+                  value={table.filters.item ?? ''}
+                  onChange={(e) => table.setFilter('item', e.target.value)}
+                  placeholder="Chek / mahsulot..."
+                />
+              </FilterTh>
+              <SortTh
+                label="Qolgan qarz"
+                sortKey="remaining"
+                activeKey={table.sortKey}
+                dir={table.sortDir}
+                onSort={table.onSort}
+              />
+              <th className="px-4 py-3 text-right">Amallar</th>
+            </tr>
+          </DataTableHead>
+          <DataTableBody>
+            {table.rows.map((d) => (
+              <tr key={d.id}>
+                <td className="px-4 py-3">
+                  {d.supplier_name ?? `ID ${d.supplier_id}`}
+                </td>
+                <td className="px-4 py-3">{d.supplier_phone ?? '—'}</td>
+                <td className="px-4 py-3">
+                  {d.receipt_number ? (
+                    <button
+                      type="button"
+                      className="font-medium text-[var(--color-accent)] hover:underline"
+                      onClick={() => openDebt(d, 'history')}
+                    >
+                      #{d.receipt_number}
+                      {d.item_name ? ` · ${d.item_name}` : ''}
+                    </button>
+                  ) : d.notes ? (
+                    <span className="text-sm text-[var(--color-muted)]">
+                      {d.notes}
+                    </span>
+                  ) : (
+                    '—'
+                  )}
+                </td>
+                <td className="px-4 py-3">
+                  <Badge tone={d.remaining_amount > 0 ? 'warning' : 'success'}>
+                    {formatMoney(d.remaining_amount)}
+                  </Badge>
+                </td>
+                <td className="px-4 py-3 text-right">
+                  <RowActions>
+                    <IconButton
+                      label="Batafsil / tarix"
+                      onClick={() => openDebt(d, 'history')}
+                    >
+                      <IconEye size={16} />
+                    </IconButton>
+                    <IconButton
+                      label="To‘lov"
+                      tone="accent"
+                      onClick={() => openDebt(d, 'pay')}
+                    >
+                      <IconPay size={16} />
+                    </IconButton>
+                  </RowActions>
+                </td>
+              </tr>
+            ))}
+          </DataTableBody>
+        </DataTable>
+      )}
+      <SupplierDebtDetailModal
+        debt={selected}
+        initialTab={debtTab}
+        onClose={() => setSelected(null)}
       />
-      <JournalTab />
+    </>
+  )
+
+  if (embedded) {
+    return <div className="space-y-4">{body}</div>
+  }
+
+  return (
+    <div className="space-y-4">
+      <Card title="Yetkazib beruvchi nasiyasi">{body}</Card>
     </div>
+  )
+}
+
+function SupplierDebtDetailModal({
+  debt,
+  initialTab,
+  onClose,
+}: {
+  debt: SupplierDebt | null
+  initialTab: string
+  onClose: () => void
+}) {
+  const qc = useQueryClient()
+  const open = debt != null
+  const remaining = debt?.remaining_amount ?? 0
+  const [tab, setTab] = useState(initialTab)
+  const [amount, setAmount] = useState('')
+  const [method, setMethod] = useState('cash')
+  const [formError, setFormError] = useState('')
+  const paymentAmount = Number(amount) || 0
+
+  const { data: payments, isLoading: paymentsLoading } = useQuery({
+    queryKey: ['supplier-debt', debt?.id, 'payments'],
+    queryFn: () => fetchSupplierDebtPayments(debt!.id),
+    enabled: open && debt != null,
+  })
+
+  useEffect(() => {
+    if (!open || !debt) {
+      setAmount('')
+      setMethod('cash')
+      setFormError('')
+      return
+    }
+    setTab(initialTab)
+    setAmount(remaining > 0 ? String(Math.round(remaining)) : '')
+    setMethod('cash')
+    setFormError('')
+  }, [open, debt, remaining, initialTab])
+
+  const mut = useMutation({
+    mutationFn: () => {
+      if (paymentAmount <= 0) {
+        throw new Error("Summa 0 dan katta bo'lishi kerak")
+      }
+      if (paymentAmount > remaining + 0.01) {
+        throw new Error(
+          `Qolgan qarz: ${formatMoney(remaining)}. Undan ko'p to'lab bo'lmaydi.`,
+        )
+      }
+      return repaySupplierDebt({
+        debt_id: debt!.id,
+        amount: paymentAmount,
+        payment_method: method,
+      })
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['supplier-debts'] })
+      void qc.invalidateQueries({
+        queryKey: ['supplier-debt', debt?.id, 'payments'],
+      })
+      void qc.invalidateQueries({
+        queryKey: ['warehouse', 'movements', 'in_factory'],
+      })
+      setTab('history')
+      setFormError('')
+    },
+    onError: (err) => setFormError(extractErrorMessage(err)),
+  })
+
+  const tabs = [
+    { id: 'pay', label: "To'lov" },
+    {
+      id: 'history',
+      label: `To'lovlar tarixi${payments?.length ? ` (${payments.length})` : ''}`,
+    },
+  ]
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={
+        debt
+          ? `${debt.supplier_name ?? 'Yetkazib beruvchi'} · qarz`
+          : 'Qarz'
+      }
+      footer={
+        tab === 'pay' ? (
+          <>
+            <Button variant="secondary" type="button" onClick={onClose}>
+              Yopish
+            </Button>
+            <Button
+              type="button"
+              loading={mut.isPending}
+              onClick={() => mut.mutate()}
+            >
+              To‘lash
+            </Button>
+          </>
+        ) : (
+          <Button variant="secondary" type="button" onClick={onClose}>
+            Yopish
+          </Button>
+        )
+      }
+    >
+      {debt && (
+        <div className="space-y-4">
+          <div className="grid gap-2 text-sm sm:grid-cols-2">
+            <div>
+              <p className="text-[var(--color-muted)]">Telefon</p>
+              <p>{debt.supplier_phone ?? '—'}</p>
+            </div>
+            <div>
+              <p className="text-[var(--color-muted)]">Qolgan</p>
+              <p className="font-semibold text-amber-800">
+                {formatMoney(debt.remaining_amount)}
+              </p>
+            </div>
+            <div>
+              <p className="text-[var(--color-muted)]">Asl qarz</p>
+              <p>{formatMoney(debt.original_amount)}</p>
+            </div>
+            <div>
+              <p className="text-[var(--color-muted)]">Kirim</p>
+              <p>
+                {debt.receipt_number
+                  ? `#${debt.receipt_number}`
+                  : '—'}
+                {debt.item_name ? ` · ${debt.item_name}` : ''}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex gap-2 border-b border-[var(--color-border)]">
+            {tabs.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setTab(t.id)}
+                className={`-mb-px border-b-2 px-3 py-2 text-sm font-medium ${
+                  tab === t.id
+                    ? 'border-[var(--color-accent)] text-[var(--color-accent)]'
+                    : 'border-transparent text-[var(--color-muted)]'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+
+          {tab === 'pay' ? (
+            <div className="space-y-3">
+              <MoneyInput
+                label="Summa"
+                value={amount}
+                onValueChange={setAmount}
+              />
+              <div className="grid grid-cols-2 gap-1.5">
+                {(
+                  [
+                    { value: 'cash', label: 'Naqd' },
+                    { value: 'transfer', label: "O'tkazma" },
+                  ] as const
+                ).map((p) => {
+                  const active = method === p.value
+                  return (
+                    <button
+                      key={p.value}
+                      type="button"
+                      onClick={() => setMethod(p.value)}
+                      className={`rounded-xl border-2 px-2 py-2 text-sm font-semibold ${
+                        active
+                          ? 'border-[var(--color-accent)] bg-[var(--color-accent-soft)] text-[var(--color-accent)]'
+                          : 'border-[var(--color-border)] bg-white text-[var(--color-ink)]'
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          ) : paymentsLoading ? (
+            <Spinner />
+          ) : !payments?.length ? (
+            <EmptyState title="Hali to‘lov yo‘q" />
+          ) : (
+            <ul className="divide-y divide-[var(--color-border)] text-sm">
+              {payments.map((p) => (
+                <li
+                  key={p.id}
+                  className="flex items-center justify-between gap-3 py-2"
+                >
+                  <div>
+                    <p className="font-medium">{formatMoney(p.amount)}</p>
+                    <p className="text-xs text-[var(--color-muted)]">
+                      {p.payment_method === 'transfer' ? "O'tkazma" : 'Naqd'} ·{' '}
+                      {formatDateTime(p.created_at)}
+                    </p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </Modal>
   )
 }
 
@@ -1317,6 +1362,23 @@ function ItemsTab() {
     },
   })
 
+  const items = data ?? []
+  const table = useClientTable({
+    rows: items,
+    filterFns: {
+      name: (i, v) => i.name.toLowerCase().includes(v.toLowerCase()),
+      category: (i, v) =>
+        categoryName(i.category).toLowerCase().includes(v.toLowerCase()),
+    },
+    sortFns: {
+      name: (a, b) => a.name.localeCompare(b.name),
+      category: (a, b) =>
+        categoryName(a.category).localeCompare(categoryName(b.category)),
+      stock: (a, b) => Number(a.stock_qty) - Number(b.stock_qty),
+      sell: (a, b) => Number(a.sell_price) - Number(b.sell_price),
+    },
+  })
+
   if (isLoading) return <Spinner label="Tovarlar yuklanmoqda..." />
   if (error) {
     return (
@@ -1326,11 +1388,9 @@ function ItemsTab() {
     )
   }
 
-  const items = data ?? []
-
   return (
     <div className="space-y-4 pt-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
         <p className="text-sm text-[var(--color-muted)]">
           Tunika metri (eni):{' '}
           <span className="font-medium text-[var(--color-primary)]">
@@ -1338,10 +1398,12 @@ function ItemsTab() {
           </span>{' '}
           — Sozlamalardan o‘zgartiriladi
         </p>
-        <Button onClick={() => setCreateOpen(true)}>Yangi tovar</Button>
+        <Button className="w-full sm:w-auto" onClick={() => setCreateOpen(true)}>
+          Yangi tovar
+        </Button>
       </div>
 
-      <Card title="Ombor ro'yxati">
+      <Card title="Ombor ro'yxati" flushTable>
         {items.length === 0 ? (
           <EmptyState
             title="Tovarlar topilmadi"
@@ -1350,21 +1412,80 @@ function ItemsTab() {
               <Button onClick={() => setCreateOpen(true)}>Yangi tovar</Button>
             }
           />
+        ) : table.rows.length === 0 ? (
+          <EmptyState
+          title="Filter bo‘yicha topilmadi"
+          action={
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => table.clearFilters()}
+            >
+              Filtrni tozalash
+            </Button>
+          }
+        />
         ) : (
           <DataTable>
             <DataTableHead>
               <tr>
-                <th className="px-4 py-3">Nomi</th>
-                <th className="px-4 py-3">Kategoriya</th>
+                <FilterTh
+                  label="Nomi"
+                  active={!!table.filters.name}
+                  open={table.openFilter === 'name'}
+                  onToggle={() => table.toggleFilter('name')}
+                >
+                  <Input
+                    value={table.filters.name ?? ''}
+                    onChange={(e) => table.setFilter('name', e.target.value)}
+                    placeholder="Nomi..."
+                  />
+                  <div className="mt-1">
+                    <SortTh
+                      label="Saralash"
+                      sortKey="name"
+                      activeKey={table.sortKey}
+                      dir={table.sortDir}
+                      onSort={table.onSort}
+                      inline
+                    />
+                  </div>
+                </FilterTh>
+                <FilterTh
+                  label="Kategoriya"
+                  active={!!table.filters.category}
+                  open={table.openFilter === 'category'}
+                  onToggle={() => table.toggleFilter('category')}
+                >
+                  <Input
+                    value={table.filters.category ?? ''}
+                    onChange={(e) =>
+                      table.setFilter('category', e.target.value)
+                    }
+                    placeholder="Kategoriya..."
+                  />
+                </FilterTh>
                 <th className="px-4 py-3">Eni</th>
-                <th className="px-4 py-3">Zaxira</th>
+                <SortTh
+                  label="Zaxira"
+                  sortKey="stock"
+                  activeKey={table.sortKey}
+                  dir={table.sortDir}
+                  onSort={table.onSort}
+                />
                 {showCost && <th className="px-4 py-3">Kirim</th>}
-                <th className="px-4 py-3">Sotuv</th>
+                <SortTh
+                  label="Sotuv"
+                  sortKey="sell"
+                  activeKey={table.sortKey}
+                  dir={table.sortDir}
+                  onSort={table.onSort}
+                />
                 <th className="px-4 py-3 text-right">Amallar</th>
               </tr>
             </DataTableHead>
             <DataTableBody>
-              {items.map((item) => (
+              {table.rows.map((item) => (
                 <tr key={item.id} className="bg-white">
                   <td className="px-4 py-3 font-medium">
                     {item.name}
@@ -1595,62 +1716,8 @@ function ItemFormModal({
           value={form.stock_qty}
           onChange={(e) => setForm({ ...form, stock_qty: e.target.value })}
         />
-        {error && (
-          <p className="sm:col-span-2 text-sm text-[var(--color-danger)]">
-            {error}
-          </p>
-        )}
       </form>
     </Modal>
-  )
-}
-
-function JournalTab() {
-  const today = useMemo(() => new Date().toISOString().slice(0, 10), [])
-  const { data, isLoading, error } = useQuery({
-    queryKey: ['warehouse', 'movements', today],
-    queryFn: () => fetchStockMovements({ date_from: today }),
-  })
-
-  if (isLoading) return <Spinner label="Jurnal yuklanmoqda..." />
-
-  const rows = data ?? []
-
-  return (
-    <div className="space-y-4 pt-4">
-      <Card title="Bugungi harakatlar">
-        {error ? (
-          <p className="text-[var(--color-danger)]">{extractErrorMessage(error)}</p>
-        ) : rows.length === 0 ? (
-          <EmptyState title="Bugun harakatlar yo'q" />
-        ) : (
-          <DataTable>
-            <DataTableHead>
-              <tr>
-                <th className="px-4 py-3">Vaqt</th>
-                <th className="px-4 py-3">Turi</th>
-                <th className="px-4 py-3">Miqdor</th>
-                <th className="px-4 py-3">Summa</th>
-                <th className="px-4 py-3">Nakladnoy</th>
-              </tr>
-            </DataTableHead>
-            <DataTableBody>
-              {rows.map((r) => (
-                <tr key={r.id}>
-                  <td className="px-4 py-3">{formatDateTime(r.created_at)}</td>
-                  <td className="px-4 py-3">
-                    {movementTypeLabel(r.movement_type)}
-                  </td>
-                  <td className="px-4 py-3">{formatQty(r.total_qty)}</td>
-                  <td className="px-4 py-3">{formatMoney(r.total_amount)}</td>
-                  <td className="px-4 py-3">{r.receipt_number}</td>
-                </tr>
-              ))}
-            </DataTableBody>
-          </DataTable>
-        )}
-      </Card>
-    </div>
   )
 }
 

@@ -24,6 +24,12 @@ import {
 import { fetchBrigadeActiveOrders, fetchBrigades } from '../api/brigades'
 import { fetchReceiptSettings } from '../api/settings'
 import { fetchStyles } from '../api/styles'
+import {
+  createMaterialRequest,
+  fetchMaterialRequests,
+  fetchWarehouseItems,
+  updateMaterialRequest,
+} from '../api/warehouse'
 import { useAuth } from '../auth/AuthContext'
 import {
   IconCheck,
@@ -35,14 +41,19 @@ import {
   IconTrash,
   IconUpload,
   IconUser,
+  IconWarehouse,
 } from '../components/icons'
 import { ConfirmModal } from '../components/ui/ConfirmModal'
+import { NakladnoyPrintModal } from '../components/NakladnoyPrintModal'
 import { OrderFinanceModal } from '../components/OrderFinanceModal'
+import { PublicReceiptModal } from '../components/PublicReceiptModal'
+import { snackbar } from '../components/ui/Snackbar'
 import { Card } from '../components/ui/Card'
 import { Spinner } from '../components/ui/Spinner'
 import { Button } from '../components/ui/Button'
 import { IconButton, RowActions } from '../components/ui/IconButton'
 import { Input } from '../components/ui/Input'
+import { PhoneInput } from '../components/ui/PhoneInput'
 import { MoneyInput } from '../components/ui/MoneyInput'
 import { Select } from '../components/ui/Select'
 import { Badge } from '../components/ui/Badge'
@@ -51,8 +62,19 @@ import { EmptyState } from '../components/ui/EmptyState'
 import { PageHeader } from '../components/ui/PageHeader'
 import { Tabs } from '../components/ui/Tabs'
 import { DataTable, DataTableBody, DataTableHead } from '../components/ui/DataTable'
+import { ExportButton } from '../components/ui/ExportButton'
+import { FilterTh } from '../components/ui/FilterTh'
+import { SortTh } from '../components/ui/SortTh'
+import { useClientTable } from '../hooks/useClientTable'
 import { extractErrorMessage } from '../api/client'
-import { formatDate, formatDateTime, formatMoney } from '../utils/format'
+import {
+  formatDate,
+  formatDateTime,
+  formatMoney,
+  formatQty,
+  parseQtyInput,
+  qtyInputValue,
+} from '../utils/format'
 
 const PAYMENT_METHOD_LABELS: Record<string, string> = {
   cash: 'Naqd',
@@ -67,6 +89,20 @@ const PAYMENT_KIND_LABELS: Record<string, string> = {
   payment: "To'lov",
   debt_repay: "Qarz to'lovi",
   debt_repayment: "Qarz to'lovi",
+}
+
+const CLIENT_SOURCE_LABELS: Record<string, string> = {
+  walk_in: "Do'kondan",
+  pos: 'Sotuv (POS)',
+  referral: 'Tavsiya',
+  social: 'Ijtimoiy tarmoq',
+  phone: 'Telefon',
+  other: 'Boshqa',
+}
+
+function clientSourceLabel(source: string | null | undefined): string {
+  if (!source) return '—'
+  return CLIENT_SOURCE_LABELS[source] ?? source
 }
 
 function paymentMethodLabel(method: string): string {
@@ -89,9 +125,52 @@ import {
   styleImageList,
   type Brigade,
   type Client,
+  type NakladnoyData,
   type Order,
   type OrderStatus,
 } from '../types'
+
+function isDoneOrderStatus(status: OrderStatus | string | null | undefined): boolean {
+  return status === 'completed' || status === 'debt_pending'
+}
+
+function buildOrderNakladnoy(order: Order): NakladnoyData {
+  const inputM =
+    order.measurement_input_m != null && Number(order.measurement_input_m) > 0
+      ? Number(order.measurement_input_m)
+      : null
+  const qty = inputM ?? 1
+  const total = Number(order.total_amount) || 0
+  const unitPrice = qty > 0 ? Math.round(total / qty) : total
+  const itemName = order.style_name
+    ? `Tunika (${order.style_name})`
+    : 'Tunika buyurtma'
+  return {
+    receipt_number: order.order_number,
+    date: order.completed_at || order.updated_at || order.created_at,
+    client_name: order.client_name ?? order.client?.full_name ?? 'Mijoz',
+    client_phone: order.client_phone ?? order.client?.phone ?? undefined,
+    brigade_name:
+      order.brigade_name ||
+      order.assigned_brigade?.name ||
+      order.external_brigade_name ||
+      undefined,
+    items: [
+      {
+        name: itemName,
+        dimensions: order.measurements_summary ?? undefined,
+        qty,
+        unit: inputM ? 'm' : 'dona',
+        unit_price: unitPrice,
+        total,
+      },
+    ],
+    total_amount: total,
+    paid_amount: Number(order.paid_amount) || 0,
+    debt_amount: Number(order.debt_amount) || 0,
+    notes: order.notes ?? undefined,
+  }
+}
 
 type BrigadeMode = 'internal' | 'external'
 
@@ -246,7 +325,7 @@ export function OrdersDebtsPage() {
     <div className="space-y-6">
       <PageHeader
         title="Qarz daftari"
-        subtitle="Mijoz qarzlari va to'lovlarni qayd etish."
+        subtitle="Yakunlangan buyurtmalar qarzlari va to'lovlarni qayd etish (ish bitguncha nasiya hisoblanadi)."
       />
       <DebtsTab title="Qarz daftari" />
     </div>
@@ -256,6 +335,7 @@ export function OrdersDebtsPage() {
 export function OrdersExternalPage() {
   const [editOrder, setEditOrder] = useState<Order | null>(null)
   const [selectedId, setSelectedId] = useState<number | null>(null)
+  const [receiptOrder, setReceiptOrder] = useState<Order | null>(null)
   const qc = useQueryClient()
 
   const { data, isLoading, error } = useQuery({
@@ -263,35 +343,120 @@ export function OrdersExternalPage() {
     queryFn: () => fetchOrders({ awaiting_external: true }),
   })
 
-  const orders = data ?? []
+  const table = useClientTable({
+    rows: data ?? [],
+    filterFns: {
+      number: (o, v) =>
+        o.order_number.toLowerCase().includes(v.toLowerCase()),
+      client: (o, v) => {
+        const name = o.client_name ?? o.client?.full_name ?? ''
+        const phone = o.client_phone ?? o.client?.phone ?? ''
+        return (
+          name.toLowerCase().includes(v.toLowerCase()) ||
+          phone.toLowerCase().includes(v.toLowerCase())
+        )
+      },
+      brigade: (o, v) => {
+        const text = [
+          o.external_brigade_leader,
+          o.external_brigade_name,
+          o.external_brigade_phone,
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase()
+        return text.includes(v.toLowerCase())
+      },
+    },
+    sortFns: {
+      number: (a, b) => a.order_number.localeCompare(b.order_number),
+      client: (a, b) =>
+        (a.client_name ?? a.client?.full_name ?? '').localeCompare(
+          b.client_name ?? b.client?.full_name ?? '',
+        ),
+      deadline: (a, b) =>
+        (a.target_completion_date || '').localeCompare(
+          b.target_completion_date || '',
+        ),
+    },
+  })
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-4 sm:space-y-6">
       <PageHeader
         title="Tashqi brigada"
         subtitle="O'z brigadalariga berilmagan — tashqi jamoa kutilayotgan buyurtmalar."
+        actions={
+          <ExportButton
+            path="/exports/orders.xlsx"
+            params={{ awaiting_external: true }}
+            filename="tashqi-brigada.xlsx"
+          />
+        }
       />
-      <Card title="Kutilayotgan buyurtmalar">
+      <Card title="Kutilayotgan buyurtmalar" flushTable>
         {isLoading ? (
           <Spinner label="Yuklanmoqda..." />
         ) : error ? (
           <p className="text-[var(--color-danger)]">{extractErrorMessage(error)}</p>
-        ) : orders.length === 0 ? (
-          <EmptyState title="Kutilayotgan buyurtma yo'q" />
+        ) : table.rows.length === 0 ? (
+          <EmptyState
+            title="Kutilayotgan buyurtma yo'q"
+            action={
+              table.filtersActive ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => table.clearFilters()}
+                >
+                  Filtrni tozalash
+                </Button>
+              ) : undefined
+            }
+          />
         ) : (
           <DataTable className="min-w-[780px]">
             <DataTableHead>
               <tr>
-                <th className="px-4 py-3">Raqam</th>
-                <th className="px-4 py-3">Mijoz</th>
-                <th className="px-4 py-3">Tashqi brigada</th>
+                <SortTh
+                  label="Raqam"
+                  sortKey="number"
+                  activeKey={table.sortKey}
+                  dir={table.sortDir}
+                  onSort={table.onSort}
+                />
+                <SortTh
+                  label="Mijoz"
+                  sortKey="client"
+                  activeKey={table.sortKey}
+                  dir={table.sortDir}
+                  onSort={table.onSort}
+                />
+                <FilterTh
+                  label="Tashqi brigada"
+                  active={!!table.filters.brigade}
+                  open={table.openFilter === 'brigade'}
+                  onToggle={() => table.toggleFilter('brigade')}
+                >
+                  <Input
+                    value={table.filters.brigade ?? ''}
+                    onChange={(e) => table.setFilter('brigade', e.target.value)}
+                    placeholder="Brigada..."
+                  />
+                </FilterTh>
                 <th className="px-4 py-3">Holat</th>
-                <th className="px-4 py-3">Muddat</th>
+                <SortTh
+                  label="Muddat"
+                  sortKey="deadline"
+                  activeKey={table.sortKey}
+                  dir={table.sortDir}
+                  onSort={table.onSort}
+                />
                 <th className="px-4 py-3 text-right">Amallar</th>
               </tr>
             </DataTableHead>
             <DataTableBody>
-              {orders.map((o) => {
+              {table.rows.map((o) => {
                 const clientPhone = o.client_phone ?? o.client?.phone
                 return (
                   <tr key={o.id}>
@@ -359,10 +524,18 @@ export function OrdersExternalPage() {
           setEditOrder(null)
           void qc.invalidateQueries({ queryKey: ['orders'] })
         }}
+        onCompleted={(completedOrder) => {
+          setReceiptOrder(completedOrder)
+        }}
       />
       <OrderDetailModal
         orderId={selectedId}
         onClose={() => setSelectedId(null)}
+      />
+      <PublicReceiptModal
+        open={receiptOrder != null}
+        onClose={() => setReceiptOrder(null)}
+        receiptCode={receiptOrder?.order_number ?? null}
       />
     </div>
   )
@@ -377,7 +550,20 @@ function OrdersTab({ autoOpenNew }: { autoOpenNew?: boolean }) {
   const [financeOrder, setFinanceOrder] = useState<Order | null>(null)
   const [editOrder, setEditOrder] = useState<Order | null>(null)
   const [deleteOrderTarget, setDeleteOrderTarget] = useState<Order | null>(null)
-  const [createOpen, setCreateOpen] = useState(Boolean(autoOpenNew))
+  const [receiptOrder, setReceiptOrder] = useState<Order | null>(null)
+  const [searchParams, setSearchParams] = useSearchParams()
+  const prefillClientId = Number(searchParams.get('newOrderClientId')) || null
+  const [createOpen, setCreateOpen] = useState(Boolean(autoOpenNew) || prefillClientId != null)
+
+  useEffect(() => {
+    if (prefillClientId != null) setCreateOpen(true)
+  }, [prefillClientId])
+  const [materialOrder, setMaterialOrder] = useState<Order | null>(null)
+  const [nakladnoyOrder, setNakladnoyOrder] = useState<Order | null>(null)
+  const { data: receiptSettings } = useQuery({
+    queryKey: ['settings', 'receipt'],
+    queryFn: fetchReceiptSettings,
+  })
   const qc = useQueryClient()
 
   const deleteOrderMut = useMutation({
@@ -394,20 +580,46 @@ function OrdersTab({ autoOpenNew }: { autoOpenNew?: boolean }) {
       fetchOrders({
         status: status || undefined,
         search: search || undefined,
+        limit: 500,
       }),
   })
 
-  const orders = data ?? []
+  const ordersRaw = data ?? []
+  const table = useClientTable({
+    rows: ordersRaw,
+    filterFns: {
+      number: (o, v) =>
+        o.order_number.toLowerCase().includes(v.toLowerCase()),
+      client: (o, v) =>
+        (o.client_name ?? o.client?.full_name ?? '')
+          .toLowerCase()
+          .includes(v.toLowerCase()),
+      brigade: (o, v) =>
+        (o.brigade_name || o.assigned_brigade?.name || o.external_brigade_name || '')
+          .toLowerCase()
+          .includes(v.toLowerCase()),
+    },
+    sortFns: {
+      order_number: (a, b) => a.order_number.localeCompare(b.order_number),
+      client: (a, b) =>
+        (a.client_name ?? '').localeCompare(b.client_name ?? ''),
+      status: (a, b) => a.status.localeCompare(b.status),
+      total_amount: (a, b) => a.total_amount - b.total_amount,
+      debt_amount: (a, b) => a.debt_amount - b.debt_amount,
+      created_at: (a, b) =>
+        new Date(a.created_at).getTime() - new Date(b.created_at).getTime(),
+    },
+  })
 
   return (
-    <div className="space-y-4 pt-4">
+    <div className="space-y-4">
       <Card>
-        <div className="grid grid-cols-1 gap-3 sm:flex sm:flex-wrap">
+        <div className="grid grid-cols-1 gap-3 sm:flex sm:flex-wrap sm:items-end">
           <Select
             label="Holat"
             value={status}
             onChange={(e) => setStatus(e.target.value as OrderStatus | '')}
-            className="w-full sm:w-auto sm:min-w-[200px]"
+            className="w-full sm:w-auto sm:min-w-[190px]"
           >
             <option value="">Barchasi</option>
             {STATUSES.map((s) => (
@@ -416,44 +628,117 @@ function OrdersTab({ autoOpenNew }: { autoOpenNew?: boolean }) {
               </option>
             ))}
           </Select>
-          <Input
-            label="Qidiruv"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Mijoz, telefon, raqam"
-            className="w-full sm:min-w-[200px] sm:flex-1"
-          />
-          <div className="flex items-end">
+          <div className="min-w-0 flex-1 sm:min-w-[220px]">
+            <Input
+              label="Qidiruv"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Mijoz, telefon, raqam"
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
+            <ExportButton
+              path="/exports/orders.xlsx"
+              params={{
+                status_filter: status || undefined,
+                search: search || undefined,
+                sort: table.sortKey,
+                order: table.sortDir ?? undefined,
+              }}
+              filename="buyurtmalar.xlsx"
+            />
             <Button
               className="w-full sm:w-auto"
               onClick={() => setCreateOpen(true)}
             >
-              + Yangi buyurtma
+              <IconPlus size={16} />
+              Yangi buyurtma
             </Button>
           </div>
         </div>
       </Card>
 
-      <Card title="Buyurtmalar ro'yxati">
+      <Card title="Buyurtmalar ro'yxati" flushTable>
         {isLoading ? (
           <Spinner label="Buyurtmalar yuklanmoqda..." />
         ) : error ? (
           <p className="text-[var(--color-danger)]">{extractErrorMessage(error)}</p>
-        ) : orders.length === 0 ? (
-          <EmptyState title="Buyurtmalar topilmadi" />
+        ) : table.rows.length === 0 ? (
+          <EmptyState
+            title="Buyurtmalar topilmadi"
+            action={
+              table.filtersActive ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => table.clearFilters()}
+                >
+                  Filtrni tozalash
+                </Button>
+              ) : undefined
+            }
+          />
         ) : (
           <ButtonScrollTable
-            orders={orders}
+            orders={table.rows}
+            sortKey={table.sortKey}
+            sortDir={table.sortDir}
+            onSort={table.onSort}
+            openFilter={table.openFilter}
+            filters={table.filters}
+            onToggleFilter={table.toggleFilter}
+            onSetFilter={table.setFilter}
             onSelect={setSelectedId}
             onFinance={isAdmin ? setFinanceOrder : undefined}
             onEdit={setEditOrder}
             onDelete={setDeleteOrderTarget}
+            onMaterial={setMaterialOrder}
           />
         )}
       </Card>
 
-      <CreateOrderModal open={createOpen} onClose={() => setCreateOpen(false)} />
-      <EditOrderModal order={editOrder} onClose={() => setEditOrder(null)} />
+      <CreateOrderModal
+        open={createOpen}
+        initialClientId={prefillClientId}
+        onClose={() => {
+          setCreateOpen(false)
+          if (prefillClientId != null) {
+            searchParams.delete('newOrderClientId')
+            setSearchParams(searchParams, { replace: true })
+          }
+        }}
+        onCreated={(order) => {
+          setCreateOpen(false)
+          if (prefillClientId != null) {
+            searchParams.delete('newOrderClientId')
+            setSearchParams(searchParams, { replace: true })
+          }
+          setMaterialOrder(order)
+        }}
+      />
+      <OrderMaterialRequestModal
+        order={materialOrder}
+        onClose={() => setMaterialOrder(null)}
+      />
+      <EditOrderModal
+        order={editOrder}
+        onClose={() => setEditOrder(null)}
+        onCompleted={(completedOrder) => {
+          setNakladnoyOrder(completedOrder)
+          setReceiptOrder(completedOrder)
+        }}
+      />
+      <NakladnoyPrintModal
+        open={nakladnoyOrder != null}
+        onClose={() => setNakladnoyOrder(null)}
+        data={nakladnoyOrder ? buildOrderNakladnoy(nakladnoyOrder) : null}
+        settings={receiptSettings}
+      />
+      <PublicReceiptModal
+        open={receiptOrder != null}
+        onClose={() => setReceiptOrder(null)}
+        receiptCode={receiptOrder?.order_number ?? null}
+      />
       <OrderFinanceModal
         orderId={financeOrder?.id ?? null}
         orderNumber={financeOrder?.order_number}
@@ -484,28 +769,115 @@ function OrdersTab({ autoOpenNew }: { autoOpenNew?: boolean }) {
 
 function ButtonScrollTable({
   orders,
+  sortKey,
+  sortDir,
+  onSort,
+  openFilter,
+  filters,
+  onToggleFilter,
+  onSetFilter,
   onSelect,
   onFinance,
   onEdit,
   onDelete,
+  onMaterial,
 }: {
   orders: Order[]
+  sortKey: string | null
+  sortDir: 'asc' | 'desc' | null
+  onSort: (key: string) => void
+  openFilter: string | null
+  filters: Record<string, string>
+  onToggleFilter: (key: string) => void
+  onSetFilter: (key: string, value: string) => void
   onSelect: (id: number) => void
   onFinance?: (order: Order) => void
   onEdit: (order: Order) => void
   onDelete: (order: Order) => void
+  onMaterial?: (order: Order) => void
 }) {
   return (
     <DataTable className="min-w-[880px]">
       <DataTableHead>
         <tr>
-          <th className="px-4 py-3">Raqam</th>
-          <th className="px-4 py-3">Mijoz</th>
-          <th className="px-4 py-3">Brigada</th>
-          <th className="px-4 py-3">Holat</th>
-          <th className="px-4 py-3">Jami</th>
+          <FilterTh
+            label="Raqam"
+            active={!!filters.number}
+            open={openFilter === 'number'}
+            onToggle={() => onToggleFilter('number')}
+          >
+            <Input
+              value={filters.number ?? ''}
+              onChange={(e) => onSetFilter('number', e.target.value)}
+              placeholder="Qidirish..."
+            />
+            <div className="mt-1">
+              <SortTh
+                label="Saralash"
+                sortKey="order_number"
+                activeKey={sortKey}
+                dir={sortDir}
+                onSort={onSort}
+              inline={true}
+              />
+            </div>
+          </FilterTh>
+          <FilterTh
+            label="Mijoz"
+            active={!!filters.client}
+            open={openFilter === 'client'}
+            onToggle={() => onToggleFilter('client')}
+          >
+            <Input
+              value={filters.client ?? ''}
+              onChange={(e) => onSetFilter('client', e.target.value)}
+              placeholder="Ism..."
+            />
+            <div className="mt-1">
+              <SortTh
+                label="Saralash"
+                sortKey="client"
+                activeKey={sortKey}
+                dir={sortDir}
+                onSort={onSort}
+              inline={true}
+              />
+            </div>
+          </FilterTh>
+          <FilterTh
+            label="Brigada"
+            active={!!filters.brigade}
+            open={openFilter === 'brigada' || openFilter === 'brigade'}
+            onToggle={() => onToggleFilter('brigade')}
+          >
+            <Input
+              value={filters.brigade ?? ''}
+              onChange={(e) => onSetFilter('brigade', e.target.value)}
+              placeholder="Brigada..."
+            />
+          </FilterTh>
+          <SortTh
+            label="Holat"
+            sortKey="status"
+            activeKey={sortKey}
+            dir={sortDir}
+            onSort={onSort}
+          />
+          <SortTh
+            label="Jami"
+            sortKey="total_amount"
+            activeKey={sortKey}
+            dir={sortDir}
+            onSort={onSort}
+          />
           <th className="px-4 py-3">Avans</th>
-          <th className="px-4 py-3">Qarz</th>
+          <SortTh
+            label="Qarz"
+            sortKey="debt_amount"
+            activeKey={sortKey}
+            dir={sortDir}
+            onSort={onSort}
+          />
           <th className="px-4 py-3 text-right">Amallar</th>
         </tr>
       </DataTableHead>
@@ -534,15 +906,36 @@ function ButtonScrollTable({
             <td className="px-4 py-3">{formatMoney(o.total_amount)}</td>
             <td className="px-4 py-3">{formatMoney(o.advance_amount)}</td>
             <td className="px-4 py-3">
-              <Badge tone={o.debt_amount > 0 ? 'warning' : 'success'}>
-                {formatMoney(o.debt_amount)}
-              </Badge>
+              {o.debt_amount > 0 ? (
+                <Badge
+                  tone={
+                    o.status === 'completed' || o.status === 'debt_pending'
+                      ? 'danger'
+                      : 'warning'
+                  }
+                >
+                  {o.status === 'completed' || o.status === 'debt_pending'
+                    ? 'Qarz: '
+                    : 'Nasiya: '}
+                  {formatMoney(o.debt_amount)}
+                </Badge>
+              ) : (
+                <Badge tone="success">{formatMoney(0)}</Badge>
+              )}
             </td>
             <td className="px-4 py-3 text-right">
               <RowActions>
                 {onFinance ? (
                   <IconButton label="Moliya" onClick={() => onFinance(o)}>
                     <IconPay size={16} />
+                  </IconButton>
+                ) : null}
+                {onMaterial ? (
+                  <IconButton
+                    label="Ombor materiallari"
+                    onClick={() => onMaterial(o)}
+                  >
+                    <IconWarehouse size={16} />
                   </IconButton>
                 ) : null}
                 <IconButton label="Batafsil" onClick={() => onSelect(o.id)}>
@@ -709,7 +1102,7 @@ function OrderFormFields({
           }
           required
         />
-        <div className="rounded-xl border border-[var(--color-border)] bg-white px-3 py-2 text-sm">
+        <div className="rounded-xl border border-[var(--color-border)] bg-white px-3 py-2.5 text-sm">
           <p className="text-xs text-[var(--color-muted)]">
             Sozlama eni:{' '}
             <span className="font-medium text-[var(--color-ink)]">
@@ -717,22 +1110,34 @@ function OrderFormFields({
             </span>
             {tunikaPrice > 0 ? (
               <>
-                {' '}
-                · Narx:{' '}
+                {' · '}
+                Narx:{' '}
                 <span className="font-medium text-[var(--color-ink)]">
                   {formatMoney(tunikaPrice)}
                 </span>
               </>
             ) : null}
           </p>
-          <p className="mt-1 font-medium text-[var(--color-ink)]">
-            Chiqadi: {rollMeters ? `${rollMeters} m` : '—'}
-            {rollMeters ? (
-              <span className="ml-1 text-xs font-normal text-[var(--color-muted)]">
-                ({form.measurements_summary || '0'} ÷ {tunikaMeter})
-              </span>
-            ) : null}
-          </p>
+          <div className="mt-1.5 flex flex-wrap items-end justify-between gap-2">
+            <div>
+              <p className="font-medium text-[var(--color-ink)]">
+                Chiqadi: {rollMeters ? `${rollMeters} m` : '—'}
+                {rollMeters ? (
+                  <span className="ml-1 text-xs font-normal text-[var(--color-muted)]">
+                    ({form.measurements_summary || '0'} ÷ {tunikaMeter})
+                  </span>
+                ) : null}
+              </p>
+            </div>
+            <div className="text-right">
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--color-muted)]">
+                Summa
+              </p>
+              <p className="font-display text-base font-bold text-[var(--color-accent)]">
+                {estimatedPrice > 0 ? formatMoney(estimatedPrice) : '—'}
+              </p>
+            </div>
+          </div>
           {estimatedPrice > 0 ? (
             <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--color-border)] pt-1.5">
               <p className="font-medium text-[var(--color-accent)]">
@@ -762,13 +1167,13 @@ function OrderFormFields({
         onValueChange={(raw) => setForm({ ...form, advance_amount: raw })}
       />
 
-      <div className="sm:col-span-2 space-y-3 rounded-2xl border border-[var(--color-border)] bg-stone-50/70 p-4">
+      <div className="sm:col-span-2 space-y-3 rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface-muted)]/70 p-4">
         <div>
           <p className="text-sm font-semibold text-[var(--color-ink)]">
             Brigadaga biriktirish
           </p>
           <p className="text-xs text-[var(--color-muted)]">
-            Avval brigadani tanlang — keyin boshlash va yakunlash sanalari ochiladi
+            Shu formadan brigada va sanalarni birga to‘ldiring
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -858,7 +1263,7 @@ function OrderFormFields({
                       {brigadeOrders!.map((o) => (
                         <li
                           key={o.id}
-                          className="flex flex-wrap items-baseline justify-between gap-2 rounded-lg bg-stone-50 px-2.5 py-1.5"
+                          className="flex flex-wrap items-baseline justify-between gap-2 rounded-lg bg-[var(--color-surface-muted)] px-2.5 py-1.5"
                         >
                           <span>
                             <span className="font-medium">{o.order_number}</span>
@@ -887,13 +1292,12 @@ function OrderFormFields({
               }
               placeholder="Ism familiya — bilmasangiz bo'sh qoldiring"
             />
-            <Input
+            <PhoneInput
               label="Telefon (ixtiyoriy)"
               value={form.external_brigade_phone}
-              onChange={(e) =>
-                setForm({ ...form, external_brigade_phone: e.target.value })
+              onChange={(val) =>
+                setForm({ ...form, external_brigade_phone: val })
               }
-              placeholder="+998..."
             />
             <div className="sm:col-span-2">
               <Input
@@ -914,32 +1318,24 @@ function OrderFormFields({
         )}
       </div>
 
-      {form.brigade_mode === 'external' || Boolean(form.assigned_brigade_id) ? (
-        <>
-          <Input
-            label="Boshlash sanasi"
-            type="date"
-            value={form.scheduled_start_date}
-            onChange={(e) =>
-              setForm({ ...form, scheduled_start_date: e.target.value })
-            }
-            required
-          />
-          <Input
-            label="Yakunlash sanasi"
-            type="date"
-            value={form.target_completion_date}
-            onChange={(e) =>
-              setForm({ ...form, target_completion_date: e.target.value })
-            }
-            required
-          />
-        </>
-      ) : (
-        <p className="sm:col-span-2 rounded-xl border border-dashed border-[var(--color-border)] bg-stone-50/60 px-3 py-2.5 text-xs text-[var(--color-muted)]">
-          Boshlash va yakunlash sanalarini belgilash uchun avval brigadani tanlang.
-        </p>
-      )}
+      <Input
+        label="Boshlash sanasi"
+        type="date"
+        value={form.scheduled_start_date}
+        onChange={(e) =>
+          setForm({ ...form, scheduled_start_date: e.target.value })
+        }
+        required
+      />
+      <Input
+        label="Yakunlash sanasi"
+        type="date"
+        value={form.target_completion_date}
+        onChange={(e) =>
+          setForm({ ...form, target_completion_date: e.target.value })
+        }
+        required
+      />
 
       <Select
         label={statusLabel}
@@ -958,23 +1354,537 @@ function OrderFormFields({
   )
 }
 
-function CreateOrderModal({
-  open,
+type MaterialDraftLine = {
+  key: string
+  item_id: number
+  name: string
+  unit: string
+  stock: number
+  qty: string
+  unit_price: string
+}
+
+export function OrderMaterialRequestModal({
+  order,
   onClose,
 }: {
-  open: boolean
+  order: Order | null
   onClose: () => void
+}) {
+  const qc = useQueryClient()
+  const [lines, setLines] = useState<MaterialDraftLine[]>([])
+  const [notes, setNotes] = useState('')
+  const [formError, setFormError] = useState('')
+  const [itemId, setItemId] = useState('')
+  const [brigadeId, setBrigadeId] = useState('')
+  const [hydratedReqId, setHydratedReqId] = useState<number | null>(null)
+  const [brigadeHydrated, setBrigadeHydrated] = useState(false)
+
+  const open = order != null
+  const orderId = order?.id ?? null
+
+  useEffect(() => {
+    if (!open) {
+      setLines([])
+      setNotes('')
+      setFormError('')
+      setItemId('')
+      setBrigadeId('')
+      setHydratedReqId(null)
+      setBrigadeHydrated(false)
+    }
+  }, [open])
+
+  const { data: freshOrder } = useQuery({
+    queryKey: ['orders', orderId],
+    queryFn: () => fetchOrder(orderId!),
+    enabled: open && orderId != null,
+  })
+  const viewOrder = freshOrder ?? order
+
+  const { data: brigades } = useQuery({
+    queryKey: ['brigades'],
+    queryFn: fetchBrigades,
+    enabled: open,
+  })
+
+  useEffect(() => {
+    if (!open || !viewOrder || brigadeHydrated) return
+    setBrigadeId(
+      viewOrder.assigned_brigade_id
+        ? String(viewOrder.assigned_brigade_id)
+        : '',
+    )
+    setBrigadeHydrated(true)
+  }, [open, viewOrder, brigadeHydrated])
+
+  const { data: items, isLoading } = useQuery({
+    queryKey: ['warehouse', 'items'],
+    queryFn: fetchWarehouseItems,
+    enabled: open,
+  })
+  const activeItems = useMemo(
+    () => (items ?? []).filter((i) => i.is_active),
+    [items],
+  )
+
+  const { data: existingReqs, isLoading: reqsLoading } = useQuery({
+    queryKey: ['warehouse', 'material-requests', 'order', orderId],
+    queryFn: () => fetchMaterialRequests({ order_id: orderId!, limit: 20 }),
+    enabled: open && orderId != null,
+  })
+
+  const latestReq = useMemo(() => {
+    const rows = existingReqs ?? []
+    const pending = rows.find((r) => r.status === 'pending')
+    if (pending) return pending
+    const confirmed = rows.find((r) => r.status === 'confirmed')
+    return confirmed ?? rows[0] ?? null
+  }, [existingReqs])
+
+  const isPending = latestReq?.status === 'pending'
+  const readOnly = latestReq?.status === 'confirmed'
+
+  useEffect(() => {
+    if (!open || !latestReq || !items) return
+    if (latestReq.status === 'cancelled') return
+    if (hydratedReqId === latestReq.id) return
+    setHydratedReqId(latestReq.id)
+    setNotes(latestReq.notes ?? '')
+    setLines(
+      latestReq.lines.map((line) => {
+        const item = items.find((i) => i.id === line.item_id)
+        return {
+          key: `req-${line.id}`,
+          item_id: line.item_id,
+          name: line.item_name ?? item?.name ?? `#${line.item_id}`,
+          unit: line.item_unit ?? item?.unit ?? 'dona',
+          stock: Number(item?.stock_qty) || 0,
+          qty: qtyInputValue(line.qty),
+          unit_price: String(Math.round(Number(line.unit_price) || 0)),
+        }
+      }),
+    )
+  }, [open, latestReq, items, hydratedReqId])
+
+  const mut = useMutation({
+    mutationFn: async () => {
+      if (!order) throw new Error('Buyurtma topilmadi')
+      if (lines.length === 0) throw new Error('Kamida bitta mahsulot qo‘shing')
+      const payload = lines.map((l) => {
+        const qty = parseQtyInput(l.qty)
+        const unit_price = Number(l.unit_price) || 0
+        if (qty <= 0) throw new Error(`${l.name}: miqdor noto‘g‘ri`)
+        return { item_id: l.item_id, qty, unit_price }
+      })
+      const nextBrigadeId = brigadeId ? Number(brigadeId) : null
+      const prevBrigadeId = viewOrder?.assigned_brigade_id ?? null
+      if (nextBrigadeId !== prevBrigadeId) {
+        await updateOrder(order.id, {
+          assigned_brigade_id: nextBrigadeId,
+          external_brigade_name: nextBrigadeId ? null : viewOrder?.external_brigade_name,
+          external_brigade_leader: nextBrigadeId
+            ? null
+            : viewOrder?.external_brigade_leader,
+          external_brigade_phone: nextBrigadeId
+            ? null
+            : viewOrder?.external_brigade_phone,
+        })
+      }
+      if (isPending && latestReq) {
+        return updateMaterialRequest(latestReq.id, {
+          notes: notes.trim() || null,
+          lines: payload,
+        })
+      }
+      return createMaterialRequest({
+        order_id: order.id,
+        notes: notes.trim() || undefined,
+        lines: payload,
+      })
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['orders'] })
+      void qc.invalidateQueries({ queryKey: ['warehouse'] })
+      void qc.invalidateQueries({ queryKey: ['warehouse', 'material-requests'] })
+      onClose()
+    },
+    onError: (err) => setFormError(extractErrorMessage(err)),
+  })
+
+  function addItem() {
+    if (readOnly) return
+    const id = Number(itemId)
+    if (!id) return
+    const item = activeItems.find((i) => i.id === id)
+    if (!item) return
+    if (lines.some((l) => l.item_id === id)) {
+      setFormError('Bu mahsulot allaqachon qo‘shilgan')
+      return
+    }
+    setFormError('')
+    setLines((prev) => [
+      ...prev,
+      {
+        key: `${id}-${Date.now()}`,
+        item_id: item.id,
+        name: item.name,
+        unit: item.unit,
+        stock: Number(item.stock_qty) || 0,
+        qty: '',
+        unit_price: String(Math.round(Number(item.sell_price) || 0)),
+      },
+    ])
+    setItemId('')
+  }
+
+  const total = lines.reduce((sum, l) => {
+    const qty = parseQtyInput(l.qty)
+    const price = Number(l.unit_price) || 0
+    return sum + Math.round(qty * price)
+  }, 0)
+
+  const measureIn =
+    viewOrder?.measurement_input_m != null
+      ? Number(viewOrder.measurement_input_m)
+      : null
+  const measureOut = viewOrder?.measurements_summary?.trim() || null
+  const eni =
+    viewOrder?.tunika_meter_m != null ? Number(viewOrder.tunika_meter_m) : null
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={
+        viewOrder
+          ? `Ombor materiallari · #${viewOrder.order_number}`
+          : 'Ombor materiallari'
+      }
+      size="lg"
+      footer={
+        <>
+          <Button variant="secondary" type="button" onClick={onClose}>
+            {readOnly ? 'Yopish' : 'Keyinroq'}
+          </Button>
+          {readOnly ? null : (
+            <Button
+              loading={mut.isPending}
+              disabled={lines.length === 0}
+              onClick={() => {
+                setFormError('')
+                mut.mutate()
+              }}
+            >
+              {isPending ? 'O‘zgarishni saqlash' : 'Omborga yuborish'}
+            </Button>
+          )}
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <p className="text-sm text-[var(--color-muted)]">
+          Shu buyurtmaga ombordan nima berilishini yozing. So‘rov ombor
+          tasdig‘iga ketadi — tasdiqlangach zaxira kamayadi.
+        </p>
+
+        <div className="rounded-xl border border-[var(--color-border)] bg-white px-3 py-2.5 text-sm">
+          <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--color-muted)]">
+            Buyurtma o‘lchovi
+          </p>
+          <div className="mt-1 flex flex-wrap items-end justify-between gap-2">
+            <div>
+              <p className="font-medium text-[var(--color-ink)]">
+                Kiritilgan:{' '}
+                {measureIn != null && Number.isFinite(measureIn)
+                  ? `${measureIn} m`
+                  : '—'}
+              </p>
+              {measureOut ? (
+                <p className="text-xs text-[var(--color-muted)]">
+                  Chiqadi: {measureOut}
+                  {eni != null && Number.isFinite(eni) ? ` · eni ${eni} m` : ''}
+                </p>
+              ) : null}
+            </div>
+            <div className="text-right">
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--color-muted)]">
+                Buyurtma summasi
+              </p>
+              <p className="font-display text-base font-bold text-[var(--color-accent)]">
+                {formatMoney(viewOrder?.total_amount ?? 0)}
+              </p>
+              {(viewOrder?.advance_amount ?? 0) > 0 ? (
+                <p className="text-xs text-[var(--color-muted)]">
+                  Avans: {formatMoney(viewOrder!.advance_amount)}
+                </p>
+              ) : null}
+            </div>
+          </div>
+        </div>
+
+        {readOnly ? (
+          <p className="rounded-xl bg-[var(--color-surface-muted)] px-3 py-2 text-sm">
+            Brigada:{' '}
+            <span className="font-medium">
+              {viewOrder?.brigade_name ||
+                viewOrder?.assigned_brigade?.name ||
+                viewOrder?.external_brigade_name ||
+                '—'}
+            </span>
+          </p>
+        ) : (
+          <Select
+            label="Brigada"
+            value={brigadeId}
+            onChange={(e) => setBrigadeId(e.target.value)}
+          >
+            <option value="">Hali biriktirilmagan</option>
+            {(brigades ?? []).map((b) => (
+              <option key={b.id} value={b.id}>
+                {brigadeSelectLabel(b)}
+              </option>
+            ))}
+          </Select>
+        )}
+
+        {reqsLoading ? (
+          <Spinner label="Mavjud so‘rovlar..." />
+        ) : latestReq ? (
+          <p
+            className={`rounded-xl px-3 py-2 text-sm font-medium ${
+              latestReq.status === 'pending'
+                ? 'bg-amber-50 text-amber-900'
+                : latestReq.status === 'confirmed'
+                  ? 'bg-emerald-50 text-emerald-800'
+                  : 'bg-stone-100 text-[var(--color-muted)]'
+            }`}
+          >
+            {latestReq.status === 'pending'
+              ? 'So‘rov ombor tasdig‘ini kutmoqda — tasdiqdan oldin o‘zgartirish mumkin'
+              : latestReq.status === 'confirmed'
+                ? `Tasdiqlangan${latestReq.receipt_number ? ` · chek ${latestReq.receipt_number}` : ''}`
+                : `Holat: ${latestReq.status}`}
+          </p>
+        ) : null}
+
+        {readOnly ? null : (
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+            <Select
+              label="Mahsulot"
+              value={itemId}
+              onChange={(e) => setItemId(e.target.value)}
+              disabled={isLoading}
+            >
+              <option value="">Tanlang...</option>
+              {activeItems.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name} · bor {formatQty(item.stock_qty, item.unit)} ·{' '}
+                  {formatMoney(item.sell_price)}
+                </option>
+              ))}
+            </Select>
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={!itemId}
+              onClick={addItem}
+            >
+              Qo‘shish
+            </Button>
+          </div>
+        )}
+
+        {lines.length === 0 ? (
+          <EmptyState title="Hali mahsulot qo‘shilmagan" />
+        ) : (
+          <ul className="divide-y divide-[var(--color-border)] overflow-hidden rounded-2xl border border-[var(--color-border)] bg-white">
+            {lines.map((line) => {
+              const qty = parseQtyInput(line.qty)
+              const price = Number(line.unit_price) || 0
+              return (
+                <li key={line.key} className="space-y-2 px-3.5 py-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="truncate font-semibold">{line.name}</p>
+                      <p className="text-xs text-[var(--color-muted)]">
+                        Zaxira: {formatQty(line.stock, line.unit)}
+                      </p>
+                    </div>
+                    {readOnly ? null : (
+                      <IconButton
+                        label="O'chirish"
+                        tone="danger"
+                        onClick={() =>
+                          setLines((prev) =>
+                            prev.filter((l) => l.key !== line.key),
+                          )
+                        }
+                      >
+                        <IconTrash size={16} />
+                      </IconButton>
+                    )}
+                  </div>
+                  {readOnly ? (
+                    <p className="text-sm text-[var(--color-muted)]">
+                      {formatQty(qty, line.unit)} × {formatMoney(price)} ={' '}
+                      <span className="font-medium text-[var(--color-accent)]">
+                        {formatMoney(Math.round(qty * price))}
+                      </span>
+                    </p>
+                  ) : (
+                    <>
+                      <div className="grid grid-cols-2 gap-2">
+                        <Input
+                          label={`Miqdor (${line.unit})`}
+                          type="number"
+                          step="any"
+                          min={0}
+                          value={line.qty}
+                          onChange={(e) =>
+                            setLines((prev) =>
+                              prev.map((l) =>
+                                l.key === line.key
+                                  ? { ...l, qty: e.target.value }
+                                  : l,
+                              ),
+                            )
+                          }
+                          onBlur={() =>
+                            setLines((prev) =>
+                              prev.map((l) =>
+                                l.key === line.key
+                                  ? { ...l, qty: qtyInputValue(l.qty) }
+                                  : l,
+                              ),
+                            )
+                          }
+                        />
+                        <MoneyInput
+                          label="Narx"
+                          value={line.unit_price}
+                          onValueChange={(raw) =>
+                            setLines((prev) =>
+                              prev.map((l) =>
+                                l.key === line.key
+                                  ? { ...l, unit_price: raw }
+                                  : l,
+                              ),
+                            )
+                          }
+                        />
+                      </div>
+                      <p className="text-right text-sm font-medium text-[var(--color-accent)]">
+                        {formatMoney(Math.round(qty * price))}
+                      </p>
+                    </>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+        )}
+
+        {readOnly ? (
+          notes ? (
+            <p className="text-sm text-[var(--color-muted)]">Izoh: {notes}</p>
+          ) : null
+        ) : (
+          <Input
+            label="Izoh (ixtiyoriy)"
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            placeholder="Masalan: kesish uchun"
+          />
+        )}
+
+        <div className="flex items-center justify-between rounded-xl bg-[var(--color-surface-muted)] px-3 py-2">
+          <span className="text-xs font-semibold uppercase tracking-wide text-[var(--color-muted)]">
+            Jami
+          </span>
+          <span className="font-display text-lg font-bold">
+            {formatMoney(total)}
+          </span>
+        </div>
+
+        {formError ? (
+          <p className="text-sm text-[var(--color-danger)]">{formError}</p>
+        ) : null}
+      </div>
+    </Modal>
+  )
+}
+
+export function CreateOrderModal({
+  open,
+  initialClientId,
+  onClose,
+  onCreated,
+}: {
+  open: boolean
+  initialClientId?: number | null
+  onClose: () => void
+  onCreated: (order: Order) => void
 }) {
   const qc = useQueryClient()
   const { data: brigades } = useQuery({
     queryKey: ['brigades'],
     queryFn: fetchBrigades,
   })
+  const { data: allClients } = useQuery({
+    queryKey: ['clients'],
+    queryFn: () => fetchClients(),
+    enabled: open && initialClientId != null,
+  })
+  const { data: prefillStyles } = useQuery({
+    queryKey: ['styles', 'active'],
+    queryFn: () => fetchStyles(true),
+    enabled: open && initialClientId != null,
+  })
   const [clientSearch, setClientSearch] = useState('')
   const [debouncedSearch, setDebouncedSearch] = useState('')
   const [selectedClient, setSelectedClient] = useState<Client | null>(null)
   const [form, setForm] = useState<OrderFormState>(emptyOrderForm())
   const [newClient, setNewClient] = useState({ full_name: '', phone: '' })
+
+  useEffect(() => {
+    if (open && initialClientId != null && allClients && !selectedClient) {
+      const match = allClients.find((c) => c.id === initialClientId)
+      if (match) {
+        setSelectedClient(match)
+        const notes = match.notes ?? ''
+        const fasonMatch = notes.match(/Fason:\s*([^·\n]+)/i)
+        const areaMatch = notes.match(/Maydon:\s*([\d.,]+)/i)
+        const fasonName = fasonMatch?.[1]?.trim() ?? ''
+        const areaVal = areaMatch?.[1]?.replace(',', '.').trim() ?? ''
+        const matchedStyle = fasonName
+          ? (prefillStyles ?? []).find(
+              (s) => s.name.trim().toLowerCase() === fasonName.toLowerCase(),
+            )
+          : undefined
+        setForm((prev) => ({
+          ...prev,
+          style_id: matchedStyle ? String(matchedStyle.id) : prev.style_id,
+          style_name: matchedStyle?.name ?? (fasonName || prev.style_name),
+          measurements_summary: areaVal || prev.measurements_summary,
+        }))
+      }
+    }
+  }, [open, initialClientId, allClients, prefillStyles, selectedClient])
+
+  useEffect(() => {
+    if (!open || !prefillStyles?.length || form.style_id || !form.style_name) return
+    const matched = prefillStyles.find(
+      (s) => s.name.trim().toLowerCase() === form.style_name.trim().toLowerCase(),
+    )
+    if (matched) {
+      setForm((prev) => ({
+        ...prev,
+        style_id: String(matched.id),
+        style_name: matched.name,
+      }))
+    }
+  }, [open, prefillStyles, form.style_id, form.style_name])
 
   useEffect(() => {
     const t = setTimeout(() => setDebouncedSearch(clientSearch), 300)
@@ -1053,10 +1963,10 @@ function CreateOrderModal({
         status: form.status,
       })
     },
-    onSuccess: () => {
+    onSuccess: (order) => {
       void qc.invalidateQueries({ queryKey: ['orders'] })
       void qc.invalidateQueries({ queryKey: ['brigades'] })
-      onClose()
+      onCreated(order)
     },
   })
 
@@ -1213,13 +2123,12 @@ function CreateOrderModal({
                       placeholder={debouncedSearch || 'Ism familiya'}
                       required
                     />
-                    <Input
+                    <PhoneInput
                       label="Telefon"
                       value={newClient.phone}
-                      onChange={(e) =>
-                        setNewClient({ ...newClient, phone: e.target.value })
+                      onChange={(val) =>
+                        setNewClient({ ...newClient, phone: val })
                       }
-                      placeholder="+998..."
                       required
                     />
                   </div>
@@ -1247,9 +2156,11 @@ function CreateOrderModal({
 function EditOrderModal({
   order,
   onClose,
+  onCompleted,
 }: {
   order: Order | null
   onClose: () => void
+  onCompleted?: (order: Order) => void
 }) {
   const qc = useQueryClient()
   const open = order != null
@@ -1292,11 +2203,33 @@ function EditOrderModal({
         status: form.status,
       })
     },
-    onSuccess: () => {
+    onSuccess: (updated) => {
+      const becameDone =
+        order != null &&
+        !isDoneOrderStatus(order.status) &&
+        isDoneOrderStatus(updated.status)
+      const merged: Order = order
+        ? {
+            ...order,
+            ...updated,
+            client_name: updated.client_name ?? order.client_name,
+            client_phone: updated.client_phone ?? order.client_phone,
+            client_address: updated.client_address ?? order.client_address,
+            brigade_name: updated.brigade_name ?? order.brigade_name,
+          }
+        : updated
       void qc.invalidateQueries({ queryKey: ['orders'] })
       void qc.invalidateQueries({ queryKey: ['order', order?.id] })
       void qc.invalidateQueries({ queryKey: ['brigades'] })
       onClose()
+      if (becameDone) {
+        snackbar.success(
+          merged.client_phone
+            ? `Buyurtma yopildi! Mijozga SMS yuborildi va elektron chek tayyor.`
+            : `Buyurtma yopildi! Elektron chek tayyor.`,
+        )
+        onCompleted?.(merged)
+      }
     },
   })
 
@@ -1328,7 +2261,7 @@ function EditOrderModal({
         }}
       >
         {order && (
-          <div className="sm:col-span-2 rounded-lg border border-[var(--color-border)] bg-stone-50/80 px-3 py-2 text-sm">
+          <div className="sm:col-span-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)]/80 px-3 py-2 text-sm">
             Mijoz:{' '}
             <span className="font-medium">
               {order.client?.full_name ?? `ID ${order.client_id}`}
@@ -1373,57 +2306,157 @@ function ClientsTab() {
     },
   })
 
-  const clients = data ?? []
+  const clientsRaw = data ?? []
+  const table = useClientTable({
+    rows: clientsRaw,
+    filterFns: {
+      name: (c, v) => c.full_name.toLowerCase().includes(v.toLowerCase()),
+      phone: (c, v) => (c.phone || '').toLowerCase().includes(v.toLowerCase()),
+      source: (c, v) =>
+        clientSourceLabel(c.source).toLowerCase().includes(v.toLowerCase()) ||
+        (c.source || '').toLowerCase().includes(v.toLowerCase()),
+    },
+    sortFns: {
+      name: (a, b) => a.full_name.localeCompare(b.full_name),
+      phone: (a, b) => (a.phone || '').localeCompare(b.phone || ''),
+      source: (a, b) =>
+        clientSourceLabel(a.source).localeCompare(clientSourceLabel(b.source)),
+    },
+  })
 
   return (
-    <div className="space-y-4 pt-4">
+    <div className="space-y-4">
       <Card>
-        <div className="flex flex-wrap gap-3">
-          <Input
-            label="Qidiruv"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Ism yoki telefon"
-            className="min-w-[200px] flex-1"
-          />
-          <div className="flex items-end">
-            <Button onClick={() => setCreateOpen(true)}>
-              <span className="inline-flex items-center gap-2">
-                <IconPlus size={16} />
-                Yangi mijoz
-              </span>
+        <div className="grid grid-cols-1 gap-3 sm:flex sm:flex-wrap sm:items-end">
+          <div className="min-w-0 flex-1 sm:min-w-[220px]">
+            <Input
+              label="Qidiruv"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Ism yoki telefon"
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
+            <ExportButton
+              path="/exports/clients.xlsx"
+              params={{ search: search || undefined }}
+              filename="mijozlar.xlsx"
+            />
+            <Button className="w-full sm:w-auto" onClick={() => setCreateOpen(true)}>
+              <IconPlus size={16} />
+              Yangi mijoz
             </Button>
           </div>
         </div>
       </Card>
 
-      <Card title="Mijozlar ro'yxati">
+      <Card title="Mijozlar ro'yxati" flushTable>
         {isLoading ? (
           <Spinner label="Mijozlar yuklanmoqda..." />
         ) : error ? (
           <p className="text-[var(--color-danger)]">
             {extractErrorMessage(error)}
           </p>
-        ) : clients.length === 0 ? (
-          <EmptyState title="Mijozlar topilmadi" />
+        ) : table.rows.length === 0 ? (
+          <EmptyState
+            title="Mijozlar topilmadi"
+            action={
+              table.filtersActive ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => table.clearFilters()}
+                >
+                  Filtrni tozalash
+                </Button>
+              ) : undefined
+            }
+          />
         ) : (
           <DataTable>
             <DataTableHead>
               <tr>
-                <th className="px-4 py-3">F.I.Sh.</th>
-                <th className="px-4 py-3">Telefon</th>
+                <FilterTh
+                  label="F.I.Sh."
+                  active={!!table.filters.name}
+                  open={table.openFilter === 'name'}
+                  onToggle={() => table.toggleFilter('name')}
+                >
+                  <Input
+                    value={table.filters.name ?? ''}
+                    onChange={(e) => table.setFilter('name', e.target.value)}
+                    placeholder="Ism..."
+                  />
+                  <div className="mt-1">
+                    <SortTh
+                      label="Saralash"
+                      sortKey="name"
+                      activeKey={table.sortKey}
+                      dir={table.sortDir}
+                      onSort={table.onSort}
+                    inline={true}
+                    />
+                  </div>
+                </FilterTh>
+                <FilterTh
+                  label="Telefon"
+                  active={!!table.filters.phone}
+                  open={table.openFilter === 'phone'}
+                  onToggle={() => table.toggleFilter('phone')}
+                >
+                  <Input
+                    value={table.filters.phone ?? ''}
+                    onChange={(e) => table.setFilter('phone', e.target.value)}
+                    placeholder="Telefon..."
+                  />
+                  <div className="mt-1">
+                    <SortTh
+                      label="Saralash"
+                      sortKey="phone"
+                      activeKey={table.sortKey}
+                      dir={table.sortDir}
+                      onSort={table.onSort}
+                    inline={true}
+                    />
+                  </div>
+                </FilterTh>
                 <th className="px-4 py-3">Manzil</th>
-                <th className="px-4 py-3">Manba</th>
+                <FilterTh
+                  label="Manba"
+                  active={!!table.filters.source}
+                  open={table.openFilter === 'source'}
+                  onToggle={() => table.toggleFilter('source')}
+                >
+                  <Input
+                    value={table.filters.source ?? ''}
+                    onChange={(e) => table.setFilter('source', e.target.value)}
+                    placeholder="Manba..."
+                  />
+                  <div className="mt-1">
+                    <SortTh
+                      label="Saralash"
+                      sortKey="source"
+                      activeKey={table.sortKey}
+                      dir={table.sortDir}
+                      onSort={table.onSort}
+                    inline={true}
+                    />
+                  </div>
+                </FilterTh>
                 <th className="px-4 py-3 text-right">Amallar</th>
               </tr>
             </DataTableHead>
             <DataTableBody>
-              {clients.map((c) => (
+              {table.rows.map((c) => (
                 <tr key={c.id}>
                   <td className="px-4 py-3 font-medium">{c.full_name}</td>
                   <td className="px-4 py-3">{c.phone}</td>
-                  <td className="px-4 py-3">{c.address ?? '—'}</td>
-                  <td className="px-4 py-3">{c.source}</td>
+                  <td className="px-4 py-3 text-[var(--color-muted)]">{c.address || '—'}</td>
+                  <td className="px-4 py-3">
+                    <Badge tone={c.source === 'pos' ? 'info' : 'default'}>
+                      {clientSourceLabel(c.source)}
+                    </Badge>
+                  </td>
                   <td className="px-4 py-3 text-right">
                     <RowActions>
                       <IconButton
@@ -1573,10 +2606,10 @@ function ClientFormModal({
           onChange={(e) => setForm({ ...form, full_name: e.target.value })}
           required
         />
-        <Input
+        <PhoneInput
           label="Telefon"
           value={form.phone}
-          onChange={(e) => setForm({ ...form, phone: e.target.value })}
+          onChange={(val) => setForm({ ...form, phone: val })}
           required
         />
         <Input
@@ -1601,11 +2634,6 @@ function ClientFormModal({
           onChange={(e) => setForm({ ...form, notes: e.target.value })}
           className="sm:col-span-2"
         />
-        {error && (
-          <p className="sm:col-span-2 text-sm text-[var(--color-danger)]">
-            {error}
-          </p>
-        )}
       </form>
     </Modal>
   )
@@ -1636,15 +2664,47 @@ function OrderDetailModal({
     queryFn: () => fetchOrderPayments(orderId!),
     enabled: open,
   })
+  const { data: receiptSettings } = useQuery({
+    queryKey: ['settings', 'receipt'],
+    queryFn: fetchReceiptSettings,
+    enabled: open,
+  })
   const [status, setStatus] = useState<OrderStatus | ''>('')
   const [paymentOpen, setPaymentOpen] = useState(false)
+  const [nakladnoyOrder, setNakladnoyOrder] = useState<Order | null>(null)
+
+  useEffect(() => {
+    if (order) setStatus(order.status)
+  }, [order?.id, order?.status])
 
   const updateMut = useMutation({
     mutationFn: () =>
       updateOrder(orderId!, { status: status || order!.status }),
-    onSuccess: () => {
+    onSuccess: (updated) => {
+      const becameDone =
+        order != null &&
+        !isDoneOrderStatus(order.status) &&
+        isDoneOrderStatus(updated.status)
+      const merged: Order = order
+        ? {
+            ...order,
+            ...updated,
+            client_name: updated.client_name ?? order.client_name,
+            client_phone: updated.client_phone ?? order.client_phone,
+            client_address: updated.client_address ?? order.client_address,
+            brigade_name: updated.brigade_name ?? order.brigade_name,
+          }
+        : updated
       void qc.invalidateQueries({ queryKey: ['orders'] })
       void qc.invalidateQueries({ queryKey: ['order', orderId] })
+      if (becameDone) {
+        snackbar.success(
+          merged.client_phone
+            ? `Buyurtma yopildi! Mijozga SMS yuborildi va Nakladnoy tayyor.`
+            : `Buyurtma yopildi! Nakladnoy tayyor.`,
+        )
+        setNakladnoyOrder(merged)
+      }
     },
   })
 
@@ -1667,6 +2727,14 @@ function OrderDetailModal({
         size="xl"
         footer={
           <>
+            {order && isDoneOrderStatus(order.status) && (
+              <Button
+                variant="secondary"
+                onClick={() => setNakladnoyOrder(order)}
+              >
+                Chek / Nakladnoy
+              </Button>
+            )}
             {user?.role === 'admin' && order && (
               <Button onClick={() => setPaymentOpen(true)}>
                 To&apos;lov qabul qilish
@@ -1701,6 +2769,12 @@ function OrderDetailModal({
           onClose={() => setPaymentOpen(false)}
         />
       )}
+      <NakladnoyPrintModal
+        open={nakladnoyOrder != null}
+        onClose={() => setNakladnoyOrder(null)}
+        data={nakladnoyOrder ? buildOrderNakladnoy(nakladnoyOrder) : null}
+        settings={receiptSettings}
+      />
     </>
   )
 }
@@ -1746,39 +2820,61 @@ function SnapshotDetail({
       <Tabs tabs={detailTabs} active={tab} onChange={setTab} />
 
       {tab === 'overview' ? (
-        <div className="space-y-5">
-          <dl className="grid gap-2 text-sm sm:grid-cols-2">
-            <div>
-              <dt className="text-[var(--color-muted)]">Mijoz</dt>
-              <dd>
+        <div className="space-y-4">
+          <dl className="grid gap-2.5 text-sm sm:grid-cols-2">
+            <div className="rounded-xl border border-[var(--color-border)]/80 bg-[var(--color-surface-muted)]/50 px-3.5 py-2.5">
+              <dt className="text-[11px] font-semibold uppercase tracking-wider text-[var(--color-muted)]">
+                Mijoz
+              </dt>
+              <dd className="mt-0.5 font-semibold text-[var(--color-ink)]">
                 {order.client_name ??
                   order.client?.full_name ??
                   `ID ${order.client_id}`}
                 {order.client_phone ? (
-                  <span className="text-[var(--color-muted)]">
+                  <span className="font-normal text-[var(--color-muted)]">
                     {' '}
                     · {order.client_phone}
                   </span>
                 ) : null}
               </dd>
             </div>
-            <div>
-              <dt className="text-[var(--color-muted)]">Holat</dt>
-              <dd>{ORDER_STATUS_LABELS[order.status]}</dd>
+            <div className="rounded-xl border border-[var(--color-border)]/80 bg-[var(--color-surface-muted)]/50 px-3.5 py-2.5">
+              <dt className="text-[11px] font-semibold uppercase tracking-wider text-[var(--color-muted)]">
+                Holat
+              </dt>
+              <dd className="mt-1">
+                <Badge tone="info">{ORDER_STATUS_LABELS[order.status]}</Badge>
+              </dd>
             </div>
-            <div>
-              <dt className="text-[var(--color-muted)]">Jami / Qarz</dt>
-              <dd className="flex flex-wrap items-center gap-1.5">
+            <div className="rounded-xl border border-[var(--color-border)]/80 bg-[var(--color-surface-muted)]/50 px-3.5 py-2.5">
+              <dt className="text-[11px] font-semibold uppercase tracking-wider text-[var(--color-muted)]">
+                Jami /{' '}
+                {order.status === 'completed' || order.status === 'debt_pending'
+                  ? 'Qarz'
+                  : 'Nasiya'}
+              </dt>
+              <dd className="mt-1 flex flex-wrap items-center gap-1.5">
                 <Badge tone="info">{formatMoney(order.total_amount)}</Badge>
                 <span className="text-[var(--color-muted)]">/</span>
-                <Badge tone={order.debt_amount > 0 ? 'warning' : 'success'}>
+                <Badge
+                  tone={
+                    order.debt_amount > 0
+                      ? order.status === 'completed' ||
+                        order.status === 'debt_pending'
+                        ? 'danger'
+                        : 'warning'
+                      : 'success'
+                  }
+                >
                   {formatMoney(order.debt_amount)}
                 </Badge>
               </dd>
             </div>
-            <div>
-              <dt className="text-[var(--color-muted)]">Brigada</dt>
-              <dd>
+            <div className="rounded-xl border border-[var(--color-border)]/80 bg-[var(--color-surface-muted)]/50 px-3.5 py-2.5">
+              <dt className="text-[11px] font-semibold uppercase tracking-wider text-[var(--color-muted)]">
+                Brigada
+              </dt>
+              <dd className="mt-0.5 font-medium text-[var(--color-ink)]">
                 {order.brigade_name || order.assigned_brigade?.name ? (
                   order.brigade_name || order.assigned_brigade?.name
                 ) : order.awaiting_external_brigade ||
@@ -1800,14 +2896,16 @@ function SnapshotDetail({
                 )}
               </dd>
             </div>
-            <div>
-              <dt className="text-[var(--color-muted)]">O&apos;lchov</dt>
-              <dd>
+            <div className="rounded-xl border border-[var(--color-border)]/80 bg-[var(--color-surface-muted)]/50 px-3.5 py-2.5">
+              <dt className="text-[11px] font-semibold uppercase tracking-wider text-[var(--color-muted)]">
+                O&apos;lchov
+              </dt>
+              <dd className="mt-0.5 font-medium text-[var(--color-ink)]">
                 {order.measurement_input_m != null
                   ? `${order.measurement_input_m} m`
                   : '—'}
                 {order.measurements_summary ? (
-                  <span className="text-[var(--color-muted)]">
+                  <span className="font-normal text-[var(--color-muted)]">
                     {' '}
                     → chiqadi {order.measurements_summary}
                     {order.tunika_meter_m
@@ -1817,33 +2915,34 @@ function SnapshotDetail({
                 ) : null}
               </dd>
             </div>
-            <div>
-              <dt className="text-[var(--color-muted)]">Reja sanasi</dt>
-              <dd>
+            <div className="rounded-xl border border-[var(--color-border)]/80 bg-[var(--color-surface-muted)]/50 px-3.5 py-2.5">
+              <dt className="text-[11px] font-semibold uppercase tracking-wider text-[var(--color-muted)]">
+                Reja sanasi
+              </dt>
+              <dd className="mt-0.5 font-medium tabular-nums text-[var(--color-ink)]">
                 {formatDate(order.scheduled_start_date)} —{' '}
                 {formatDate(order.target_completion_date)}
               </dd>
             </div>
           </dl>
 
-          <div className="flex flex-wrap gap-2">
-            <Select
-              label="Holatni yangilash"
-              value={status || order.status}
-              onChange={(e) => setStatus(e.target.value as OrderStatus)}
-              className="min-w-[200px]"
-            >
-              {STATUSES.map((s) => (
-                <option key={s} value={s}>
-                  {ORDER_STATUS_LABELS[s]}
-                </option>
-              ))}
-            </Select>
-            <div className="flex items-end">
-              <Button loading={statusSaving} onClick={onStatusSave}>
-                Saqlash
-              </Button>
+          <div className="flex flex-wrap items-end gap-2.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-muted)]/60 p-3.5">
+            <div className="min-w-[200px] flex-1">
+              <Select
+                label="Holatni yangilash"
+                value={status || order.status}
+                onChange={(e) => setStatus(e.target.value as OrderStatus)}
+              >
+                {STATUSES.map((s) => (
+                  <option key={s} value={s}>
+                    {ORDER_STATUS_LABELS[s]}
+                  </option>
+                ))}
+              </Select>
             </div>
+            <Button loading={statusSaving} onClick={onStatusSave}>
+              Saqlash
+            </Button>
           </div>
         </div>
       ) : null}
@@ -1948,7 +3047,7 @@ function PhotoSection({
               href={p.file_url}
               target="_blank"
               rel="noreferrer"
-              className="group relative aspect-square overflow-hidden rounded-xl border border-[var(--color-border)] bg-stone-50"
+              className="group relative aspect-square overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-muted)]"
             >
               <img
                 src={p.file_url}
@@ -1958,7 +3057,7 @@ function PhotoSection({
             </a>
           ))}
           {preview ? (
-            <div className="relative aspect-square overflow-hidden rounded-xl border border-dashed border-[var(--color-accent)] bg-stone-50">
+            <div className="relative aspect-square overflow-hidden rounded-xl border border-dashed border-[var(--color-accent)] bg-[var(--color-surface-muted)]">
               <img src={preview} alt="" className="size-full object-cover opacity-70" />
               <span className="absolute inset-0 flex items-center justify-center bg-black/25 text-xs font-medium text-white">
                 Yuklanmoqda…
@@ -1967,7 +3066,7 @@ function PhotoSection({
           ) : null}
         </div>
       ) : preview ? (
-        <div className="relative aspect-[4/3] overflow-hidden rounded-2xl border border-dashed border-[var(--color-accent)] bg-stone-50">
+        <div className="relative aspect-[4/3] overflow-hidden rounded-2xl border border-dashed border-[var(--color-accent)] bg-[var(--color-surface-muted)]">
           <img src={preview} alt="" className="size-full object-cover opacity-70" />
           <span className="absolute inset-0 flex items-center justify-center bg-black/25 text-sm font-medium text-white">
             Yuklanmoqda…
@@ -2037,11 +3136,26 @@ export function DebtsTab({ title = 'Qarz daftari' }: { title?: string }) {
   const [selectedDebt, setSelectedDebt] = useState<DebtRecord | null>(null)
   const [debtTab, setDebtTab] = useState('pay')
 
-  const sorted = useMemo(() => {
-    const list = [...(data ?? [])]
-    list.sort((a, b) => b.remaining_amount - a.remaining_amount)
-    return list
-  }, [data])
+  const table = useClientTable({
+    rows: data ?? [],
+    filterFns: {
+      client: (d, v) =>
+        (d.client_name || '').toLowerCase().includes(v.toLowerCase()),
+      phone: (d, v) =>
+        (d.client_phone || '').toLowerCase().includes(v.toLowerCase()),
+      order: (d, v) =>
+        (d.order_number || '').toLowerCase().includes(v.toLowerCase()),
+    },
+    sortFns: {
+      client: (a, b) =>
+        (a.client_name || '').localeCompare(b.client_name || ''),
+      phone: (a, b) =>
+        (a.client_phone || '').localeCompare(b.client_phone || ''),
+      remaining: (a, b) => a.remaining_amount - b.remaining_amount,
+    },
+    defaultSortKey: 'remaining',
+    defaultSortDir: 'desc',
+  })
 
   useEffect(() => {
     if (!selectedDebt || !data) return
@@ -2065,26 +3179,101 @@ export function DebtsTab({ title = 'Qarz daftari' }: { title?: string }) {
 
   return (
     <div className="space-y-4 pt-4">
+      <div className="flex justify-end">
+        <ExportButton path="/exports/debts.xlsx" filename="qarzlar.xlsx" />
+      </div>
       <Card title={title}>
         {isLoading ? (
           <Spinner />
         ) : error ? (
           <p className="text-[var(--color-danger)]">{extractErrorMessage(error)}</p>
-        ) : sorted.length === 0 ? (
-          <EmptyState title="To'lanmagan qarzlar yo'q" />
+        ) : table.rows.length === 0 ? (
+          <EmptyState
+            title="To'lanmagan qarzlar yo'q"
+            action={
+              table.filtersActive ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => table.clearFilters()}
+                >
+                  Filtrni tozalash
+                </Button>
+              ) : undefined
+            }
+          />
         ) : (
           <DataTable>
             <DataTableHead>
               <tr>
-                <th className="px-4 py-3">Mijoz</th>
-                <th className="px-4 py-3">Telefon</th>
-                <th className="px-4 py-3">Buyurtma / manba</th>
-                <th className="px-4 py-3">Qolgan qarz</th>
+                <FilterTh
+                  label="Mijoz"
+                  active={!!table.filters.client}
+                  open={table.openFilter === 'client'}
+                  onToggle={() => table.toggleFilter('client')}
+                >
+                  <Input
+                    value={table.filters.client ?? ''}
+                    onChange={(e) => table.setFilter('client', e.target.value)}
+                    placeholder="Mijoz..."
+                  />
+                  <div className="mt-1">
+                    <SortTh
+                      label="Saralash"
+                      sortKey="client"
+                      activeKey={table.sortKey}
+                      dir={table.sortDir}
+                      onSort={table.onSort}
+                    inline={true}
+                    />
+                  </div>
+                </FilterTh>
+                <FilterTh
+                  label="Telefon"
+                  active={!!table.filters.phone}
+                  open={table.openFilter === 'phone'}
+                  onToggle={() => table.toggleFilter('phone')}
+                >
+                  <Input
+                    value={table.filters.phone ?? ''}
+                    onChange={(e) => table.setFilter('phone', e.target.value)}
+                    placeholder="Telefon..."
+                  />
+                  <div className="mt-1">
+                    <SortTh
+                      label="Saralash"
+                      sortKey="phone"
+                      activeKey={table.sortKey}
+                      dir={table.sortDir}
+                      onSort={table.onSort}
+                    inline={true}
+                    />
+                  </div>
+                </FilterTh>
+                <FilterTh
+                  label="Buyurtma / manba"
+                  active={!!table.filters.order}
+                  open={table.openFilter === 'order'}
+                  onToggle={() => table.toggleFilter('order')}
+                >
+                  <Input
+                    value={table.filters.order ?? ''}
+                    onChange={(e) => table.setFilter('order', e.target.value)}
+                    placeholder="#raqam..."
+                  />
+                </FilterTh>
+                <SortTh
+                  label="Qolgan qarz"
+                  sortKey="remaining"
+                  activeKey={table.sortKey}
+                  dir={table.sortDir}
+                  onSort={table.onSort}
+                />
                 <th className="px-4 py-3 text-right">Amallar</th>
               </tr>
             </DataTableHead>
             <DataTableBody>
-              {sorted.map((d) => (
+              {table.rows.map((d) => (
                 <tr key={d.id}>
                   <td className="px-4 py-3">{d.client_name ?? `ID ${d.client_id}`}</td>
                   <td className="px-4 py-3">{d.client_phone ?? '—'}</td>
@@ -2260,7 +3449,7 @@ function DebtDetailModal({
     >
       {debt ? (
         <div className="space-y-4">
-          <div className="rounded-xl border border-[var(--color-border)] bg-stone-50 px-3 py-2.5 text-sm">
+          <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-muted)] px-3 py-2.5 text-sm">
             <p className="font-medium text-[var(--color-ink)]">
               {debt.client_name}
               {debt.order_number ? ` · #${debt.order_number}` : ''}
@@ -2455,7 +3644,7 @@ function OrderPaymentModal({
           mut.mutate()
         }}
       >
-        <div className="rounded-xl border border-[var(--color-border)] bg-stone-50 px-3 py-2.5 text-sm">
+        <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-muted)] px-3 py-2.5 text-sm">
           <p className="font-medium">Buyurtma #{order.order_number}</p>
           <p className="mt-1 flex flex-wrap items-center gap-1.5 text-[var(--color-muted)]">
             Qolgan qarz:{' '}

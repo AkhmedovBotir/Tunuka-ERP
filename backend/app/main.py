@@ -12,6 +12,7 @@ from app.api.v1.styles import ensure_styles_schema
 from app.api.v1.warehouse import ensure_warehouse_schema
 from app.core.config import settings
 from app.core.database import engine, init_db
+from app.services.telegram_bot import restart_telegram_poller, stop_telegram_poller
 
 
 @asynccontextmanager
@@ -27,9 +28,12 @@ async def lifespan(_app: FastAPI):
     if not upload_root.is_absolute():
         upload_root = Path(__file__).resolve().parents[1] / upload_root
     (upload_root / "styles").mkdir(parents=True, exist_ok=True)
+    (upload_root / "landing").mkdir(parents=True, exist_ok=True)
+    await restart_telegram_poller()
     try:
         yield
     finally:
+        await stop_telegram_poller()
         # Reload / shutdownda connection poolni toza yopish (Windows pending task ogohlantirishini kamaytiradi)
         await engine.dispose()
 

@@ -6,7 +6,6 @@ import { extractErrorMessage } from '../api/client'
 import { BrandLogo } from '../components/BrandLogo'
 import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
-import { Card } from '../components/ui/Card'
 
 export function LoginPage() {
   const { login, isAuthenticated, isLoading } = useAuth()
@@ -42,32 +41,40 @@ export function LoginPage() {
     <div className="relative flex min-h-svh items-center justify-center overflow-hidden px-4 py-10">
       <div
         aria-hidden
-        className="pointer-events-none absolute inset-0 bg-[var(--color-primary)]"
+        className="pointer-events-none absolute inset-0 bg-gradient-to-br from-[#011f47] via-[var(--color-primary)] to-[#02387a]"
       />
       <div
         aria-hidden
-        className="pointer-events-none absolute -right-24 -top-24 size-[28rem] rounded-full bg-[var(--color-accent)]/25 blur-3xl"
+        className="pointer-events-none absolute -right-24 -top-24 size-[28rem] rounded-full bg-[var(--color-accent)]/20 blur-3xl"
       />
       <div
         aria-hidden
-        className="pointer-events-none absolute -bottom-32 -left-16 size-[24rem] rounded-full bg-[var(--silver)]/20 blur-3xl"
+        className="pointer-events-none absolute -bottom-32 -left-16 size-[24rem] rounded-full bg-sky-300/15 blur-3xl"
       />
 
       <motion.div
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.3 }}
-        className="relative z-10 w-full max-w-md"
+        transition={{ duration: 0.28 }}
+        className="relative z-10 w-full max-w-[400px]"
       >
-        <div className="mb-8 flex flex-col items-center text-center">
-          <BrandLogo className="mb-4 max-w-[220px]" />
-          <p className="font-display text-sm font-medium tracking-[0.2em] text-[var(--silver)] uppercase">
-            ERP
+        <div className="mb-7 flex flex-col items-center text-center">
+          <BrandLogo className="mb-3 max-w-[200px]" />
+          <p className="font-display text-xs font-semibold tracking-[0.25em] text-white/65 uppercase">
+            ERP Tizimi
           </p>
-          <p className="mt-2 text-sm text-white/80">Tizimga kirish</p>
         </div>
 
-        <Card title="Hisobga kirish">
+        <div className="overflow-hidden rounded-2xl border border-white/15 bg-white p-6 shadow-2xl shadow-black/30 sm:p-7">
+          <div className="mb-5">
+            <h1 className="font-display text-lg font-bold text-[var(--color-primary)]">
+              Hisobga kirish
+            </h1>
+            <p className="mt-0.5 text-xs text-[var(--color-muted)]">
+              Davom etish uchun login va parolingizni kiriting.
+            </p>
+          </div>
+
           <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
             <Input
               label="Login"
@@ -85,18 +92,19 @@ export function LoginPage() {
               autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
+              placeholder="••••••••"
               required
             />
-            {error && (
-              <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-[var(--color-danger)]">
-                {error}
-              </p>
-            )}
-            <Button type="submit" className="w-full" loading={submitting}>
+            <Button
+              type="submit"
+              size="lg"
+              className="mt-1 w-full"
+              loading={submitting}
+            >
               Kirish
             </Button>
           </form>
-        </Card>
+        </div>
       </motion.div>
     </div>
   )

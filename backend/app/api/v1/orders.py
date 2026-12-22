@@ -32,6 +32,7 @@ from app.schemas.payment import DebtCreate, DebtOut, DebtRepayRequest, PaymentCr
 import asyncio
 from app.api.v1.settings import _settings_map
 from app.services.eskiz_sms import (
+    build_receipt_link,
     msg_advance_received,
     msg_debt_reminder,
     msg_order_created,
@@ -227,7 +228,7 @@ async def list_clients(
     limit: int = 50,
 ):
     if user.role == Role.BRIGADIER:
-        raise HTTPException(status_code=403, detail="Forbidden")
+        raise HTTPException(status_code=403, detail="Bu amalni bajarish uchun ruxsat yo'q")
     q = select(Client)
     if search:
         term = f"%{search.strip()}%"
@@ -268,7 +269,7 @@ async def create_client(body: ClientCreate, db: DbSession, user: CurrentUser):
 async def update_client(client_id: int, body: ClientUpdate, db: DbSession, user: CurrentUser):
     client = await db.get(Client, client_id)
     if client is None:
-        raise HTTPException(status_code=404, detail="Client not found")
+        raise HTTPException(status_code=404, detail="Mijoz topilmadi")
     for k, v in body.model_dump(exclude_unset=True).items():
         setattr(client, k, v)
     await db.commit()
@@ -280,7 +281,7 @@ async def update_client(client_id: int, body: ClientUpdate, db: DbSession, user:
 async def delete_client(client_id: int, db: DbSession, user: CurrentUser):
     client = await db.get(Client, client_id)
     if client is None:
-        raise HTTPException(status_code=404, detail="Client not found")
+        raise HTTPException(status_code=404, detail="Mijoz topilmadi")
     open_orders = await db.execute(
         select(func.count(Order.id)).where(
             Order.client_id == client_id,
@@ -358,7 +359,7 @@ async def send_debt_reminder_sms(
     due_text: str | None = None,
 ):
     if user.role == Role.BRIGADIER:
-        raise HTTPException(status_code=403, detail="Forbidden")
+        raise HTTPException(status_code=403, detail="Bu amalni bajarish uchun ruxsat yo'q")
     debt = await db.get(Debt, debt_id)
     if debt is None:
         raise HTTPException(status_code=404, detail="Qarz topilmadi")
@@ -465,16 +466,7 @@ async def create_order(body: OrderCreate, db: DbSession, user: CurrentUser):
         db.add(payment)
         await db.flush()
         # Admin allocates later from Finance / order payment modal
-    if debt_amount > 0:
-        db.add(
-            Debt(
-                client_id=body.client_id,
-                order_id=order.id,
-                original_amount=debt_amount,
-                remaining_amount=debt_amount,
-                notes=f"Buyurtma {order_number}",
-            )
-        )
+    # Qarz (Debt) faqat ish yakunlanganda ochiladi — avans statistikasida ko‘rinadi
     await write_audit(db, user_id=user.id, action="create", entity_type="order", entity_id=str(order.id))
     await db.commit()
     await db.refresh(order)
@@ -503,9 +495,9 @@ async def create_order(body: OrderCreate, db: DbSession, user: CurrentUser):
 async def get_order(order_id: int, db: DbSession, user: CurrentUser):
     order = await db.get(Order, order_id)
     if order is None:
-        raise HTTPException(status_code=404, detail="Order not found")
+        raise HTTPException(status_code=404, detail="Buyurtma topilmadi")
     if user.role == Role.BRIGADIER and order.assigned_brigade_id != user.brigade_id:
-        raise HTTPException(status_code=403, detail="Forbidden")
+        raise HTTPException(status_code=403, detail="Bu amalni bajarish uchun ruxsat yo'q")
     client = await db.get(Client, order.client_id)
     brigade_name = None
     if order.assigned_brigade_id:
@@ -525,9 +517,9 @@ async def get_order(order_id: int, db: DbSession, user: CurrentUser):
 async def update_order(order_id: int, body: OrderUpdate, db: DbSession, user: CurrentUser):
     order = await db.get(Order, order_id)
     if order is None:
-        raise HTTPException(status_code=404, detail="Order not found")
+        raise HTTPException(status_code=404, detail="Buyurtma topilmadi")
     if user.role == Role.BRIGADIER:
-        raise HTTPException(status_code=403, detail="Forbidden")
+        raise HTTPException(status_code=403, detail="Bu amalni bajarish uchun ruxsat yo'q")
     data = body.model_dump(exclude_unset=True)
     # Partial update: merge with current values for mutual exclusion
     merged = {
@@ -575,35 +567,133 @@ async def update_order(order_id: int, body: OrderUpdate, db: DbSession, user: Cu
     prev_status = order.status
     for k, v in data.items():
         setattr(order, k, v)
-    if data.get("status") == "completed":
-        order.completed_at = datetime.now(UTC)
+
+    becoming_done = (
+        prev_status not in ("completed", "debt_pending")
+        and order.status in ("completed", "debt_pending")
+    )
+    if becoming_done:
+        order.completed_at = order.completed_at or datetime.now(UTC)
+        remaining = max(order.total_amount - order.paid_amount, Decimal("0"))
+        order.debt_amount = remaining
+        if remaining > 0:
+            # Qolgan summa qarz daftariga
+            debt_res = await db.execute(
+                select(Debt)
+                .where(Debt.order_id == order.id, Debt.is_paid_off.is_(False))
+                .with_for_update()
+            )
+            debt = debt_res.scalar_one_or_none()
+            if debt:
+                debt.original_amount = max(debt.original_amount, remaining)
+                debt.remaining_amount = remaining
+                debt.notes = debt.notes or f"Buyurtma {order.order_number}"
+            else:
+                db.add(
+                    Debt(
+                        client_id=order.client_id,
+                        order_id=order.id,
+                        original_amount=remaining,
+                        remaining_amount=remaining,
+                        notes=f"Buyurtma {order.order_number} · yakunlash",
+                    )
+                )
+            order.status = "debt_pending"
+        else:
+            # Eski ochiq qarz bo‘lsa yopiladi
+            debt_res = await db.execute(
+                select(Debt)
+                .where(Debt.order_id == order.id, Debt.is_paid_off.is_(False))
+                .with_for_update()
+            )
+            debt = debt_res.scalar_one_or_none()
+            if debt:
+                debt.remaining_amount = Decimal("0")
+                debt.is_paid_off = True
+                debt.last_payment_at = datetime.now(UTC)
+            order.status = "completed"
+            order.debt_amount = Decimal("0")
+
     await db.commit()
     await db.refresh(order)
 
-    # Eskiz SMS: Buyurtma tayyor bo'ldi (Template 103519)
-    if prev_status != "completed" and order.status == "completed":
-        client = await db.get(Client, order.client_id)
-        if client and client.phone:
-            cfg = await _settings_map(db)
-            sms_text = msg_order_ready(
-                client_name=client.full_name,
-                order_number=order.order_number,
-                product="Tunika",
-                meters=str(order.measurements_summary or order.measurement_input_m or "0"),
-                style_name=order.style_name or "Standart",
-                debt_amount=order.debt_amount,
-                company_phone=cfg.get("company_phone", ""),
-            )
-            asyncio.create_task(send_sms(client.phone, sms_text))
+    client_obj = await db.get(Client, order.client_id)
+    brigade_obj = (
+        await db.get(Brigade, order.assigned_brigade_id)
+        if order.assigned_brigade_id
+        else None
+    )
 
-    return _order_out(order, tunika_meter)
+    # Eskiz SMS: Buyurtma tayyor bo'ldi (Template 103519)
+    if becoming_done and client_obj and client_obj.phone:
+        cfg = await _settings_map(db)
+        sms_text = msg_order_ready(
+            client_name=client_obj.full_name,
+            order_number=order.order_number,
+            product="Tunika",
+            meters=str(order.measurements_summary or order.measurement_input_m or "0"),
+            style_name=order.style_name or "Standart",
+            debt_amount=order.debt_amount,
+            company_phone=cfg.get("company_phone", ""),
+        )
+        asyncio.create_task(send_sms(client_obj.phone, sms_text))
+
+    return _order_out(
+        order,
+        tunika_meter,
+        client_name=client_obj.full_name if client_obj else None,
+        client_phone=client_obj.phone if client_obj else None,
+        client_address=client_obj.address if client_obj else None,
+        brigade_name=brigade_obj.name if brigade_obj else None,
+    )
+
+
+@router.post("/orders/{order_id}/send-receipt-sms")
+async def send_order_receipt_sms(
+    order_id: int,
+    db: DbSession,
+    user: CurrentUser,
+):
+    """Buyurtma yopilgach (yoki qayta) mijozga elektron chek havolasi bilan SMS yuborish."""
+    if user.role == Role.BRIGADIER:
+        raise HTTPException(status_code=403, detail="Bu amalni bajarish uchun ruxsat yo'q")
+    order = await db.get(Order, order_id)
+    if order is None:
+        raise HTTPException(status_code=404, detail="Buyurtma topilmadi")
+    client = await db.get(Client, order.client_id)
+    if not client or not client.phone:
+        raise HTTPException(status_code=400, detail="Mijoz telefoni kiritilmagan")
+
+    cfg = await _settings_map(db)
+    sms_text = msg_order_ready(
+        client_name=client.full_name,
+        order_number=order.order_number,
+        product="Tunika",
+        meters=str(order.measurements_summary or order.measurement_input_m or "0"),
+        style_name=order.style_name or "Standart",
+        debt_amount=order.debt_amount,
+        company_phone=cfg.get("company_phone", ""),
+    )
+    sent = await send_sms(client.phone, sms_text)
+    if not sent:
+        raise HTTPException(
+            status_code=502,
+            detail="SMS yuborib bo'lmadi. Eskiz sozlamalari yoki mijoz raqamini tekshiring.",
+        )
+    return {
+        "ok": True,
+        "message": f"SMS yuborildi: {client.phone}",
+        "receipt_code": order.order_number,
+        "receipt_url": build_receipt_link(order.order_number),
+        "phone": client.phone,
+    }
 
 
 @router.delete("/orders/{order_id}", dependencies=[Depends(require_any_role({Role.ADMIN}))])
 async def delete_order(order_id: int, db: DbSession, user: CurrentUser):
     order = await db.get(Order, order_id)
     if order is None:
-        raise HTTPException(status_code=404, detail="Order not found")
+        raise HTTPException(status_code=404, detail="Buyurtma topilmadi")
     await db.delete(order)
     await write_audit(db, user_id=user.id, action="delete", entity_type="order", entity_id=str(order_id))
     await db.commit()
@@ -621,9 +711,9 @@ async def add_order_photo(
 ):
     order = await db.get(Order, order_id)
     if order is None:
-        raise HTTPException(status_code=404, detail="Order not found")
+        raise HTTPException(status_code=404, detail="Buyurtma topilmadi")
     if user.role == Role.BRIGADIER and order.assigned_brigade_id != user.brigade_id:
-        raise HTTPException(status_code=403, detail="Forbidden")
+        raise HTTPException(status_code=403, detail="Bu amalni bajarish uchun ruxsat yo'q")
     if stage not in ("before", "after", "style_ref"):
         raise HTTPException(status_code=400, detail="stage: before | after | style_ref")
     file_url = await _save_order_photo(file)
@@ -644,9 +734,9 @@ async def add_order_photo(
 async def list_order_photos(order_id: int, db: DbSession, user: CurrentUser):
     order = await db.get(Order, order_id)
     if order is None:
-        raise HTTPException(status_code=404, detail="Order not found")
+        raise HTTPException(status_code=404, detail="Buyurtma topilmadi")
     if user.role == Role.BRIGADIER and order.assigned_brigade_id != user.brigade_id:
-        raise HTTPException(status_code=403, detail="Forbidden")
+        raise HTTPException(status_code=403, detail="Bu amalni bajarish uchun ruxsat yo'q")
     result = await db.execute(select(OrderPhoto).where(OrderPhoto.order_id == order_id))
     return list(result.scalars().all())
 
@@ -655,10 +745,10 @@ async def _transfer_brigade_impl(
     order_id: int, body: BrigadeTransferCreate, db: DbSession, user: CurrentUser
 ):
     if user.role == Role.BRIGADIER:
-        raise HTTPException(status_code=403, detail="Only admin/warehouse can transfer")
+        raise HTTPException(status_code=403, detail="Buyurtmani faqat admin yoki omborchi o'tkaza oladi")
     order = await db.get(Order, order_id)
     if order is None:
-        raise HTTPException(status_code=404, detail="Order not found")
+        raise HTTPException(status_code=404, detail="Buyurtma topilmadi")
     transfer = OrderBrigadeTransfer(
         order_id=order_id,
         from_brigade_id=order.assigned_brigade_id,
@@ -701,7 +791,7 @@ async def list_payments(
     limit: int = 50,
 ):
     if user.role == Role.BRIGADIER:
-        raise HTTPException(status_code=403, detail="Forbidden")
+        raise HTTPException(status_code=403, detail="Bu amalni bajarish uchun ruxsat yo'q")
     q = select(Payment)
     if order_id is not None:
         q = q.where(Payment.order_id == order_id)
@@ -714,20 +804,20 @@ async def list_payments(
 @router.post("/payments", response_model=PaymentOut)
 async def create_payment(body: PaymentCreate, db: DbSession, user: CurrentUser):
     if user.role == Role.BRIGADIER:
-        raise HTTPException(status_code=403, detail="Forbidden")
+        raise HTTPException(status_code=403, detail="Bu amalni bajarish uchun ruxsat yo'q")
     if body.client_request_id:
         dup = await db.execute(
             select(Payment).where(Payment.client_request_id == body.client_request_id)
         )
         if dup.scalar_one_or_none():
-            raise HTTPException(status_code=409, detail="Duplicate client_request_id")
+            raise HTTPException(status_code=409, detail="Bu so'rov allaqachon yuborilgan")
 
     payload = body.model_dump(exclude={"allocations"})
     if body.order_id:
         result = await db.execute(select(Order).where(Order.id == body.order_id).with_for_update())
         order = result.scalar_one_or_none()
         if order is None:
-            raise HTTPException(status_code=404, detail="Order not found")
+            raise HTTPException(status_code=404, detail="Buyurtma topilmadi")
         order.paid_amount += body.amount
         order.debt_amount = max(order.total_amount - order.paid_amount, 0)
         # Reduce linked open debt if present
@@ -779,11 +869,17 @@ async def create_payment(body: PaymentCreate, db: DbSession, user: CurrentUser):
 @router.get("/debts", response_model=list[DebtOut])
 async def list_debts(db: DbSession, user: CurrentUser, unpaid_only: bool = True):
     if user.role == Role.BRIGADIER:
-        raise HTTPException(status_code=403, detail="Forbidden")
+        raise HTTPException(status_code=403, detail="Bu amalni bajarish uchun ruxsat yo'q")
     q = (
         select(Debt, Client.full_name, Client.phone, Order.order_number)
         .outerjoin(Client, Client.id == Debt.client_id)
         .outerjoin(Order, Order.id == Debt.order_id)
+        .where(
+            or_(
+                Debt.order_id.is_(None),
+                Order.status.in_(("completed", "debt_pending")),
+            )
+        )
     )
     if unpaid_only:
         q = q.where(Debt.is_paid_off.is_(False))
@@ -821,13 +917,13 @@ async def create_debt(body: DebtCreate, db: DbSession, user: CurrentUser):
 @router.post("/debts/{debt_id}/repay", response_model=PaymentOut)
 async def repay_debt(debt_id: int, body: DebtRepayRequest, db: DbSession, user: CurrentUser):
     if user.role == Role.BRIGADIER:
-        raise HTTPException(status_code=403, detail="Forbidden")
+        raise HTTPException(status_code=403, detail="Bu amalni bajarish uchun ruxsat yo'q")
     result = await db.execute(select(Debt).where(Debt.id == debt_id).with_for_update())
     debt = result.scalar_one_or_none()
     if debt is None or debt.is_paid_off:
-        raise HTTPException(status_code=404, detail="Debt not found or paid off")
+        raise HTTPException(status_code=404, detail="Qarz topilmadi yoki allaqachon to'langan")
     if body.amount > debt.remaining_amount:
-        raise HTTPException(status_code=400, detail="Amount exceeds remaining debt")
+        raise HTTPException(status_code=400, detail="To'lov summasi qoldiq qarzdan oshib ketdi")
 
     debt.remaining_amount -= body.amount
     if debt.remaining_amount <= 0:
@@ -841,6 +937,27 @@ async def repay_debt(debt_id: int, body: DebtRepayRequest, db: DbSession, user: 
         if order:
             order.paid_amount += body.amount
             order.debt_amount = max(order.total_amount - order.paid_amount, Decimal("0"))
+    else:
+        from app.models.warehouse import StockMovement
+
+        mv_res = await db.execute(
+            select(StockMovement)
+            .where(
+                StockMovement.client_id == debt.client_id,
+                StockMovement.movement_type == "out_direct_sale",
+                StockMovement.debt_amount > 0,
+            )
+            .order_by(StockMovement.created_at.asc(), StockMovement.id.asc())
+            .with_for_update()
+        )
+        left_to_apply = Decimal(str(body.amount))
+        for mv in mv_res.scalars().all():
+            if left_to_apply <= 0:
+                break
+            take = min(Decimal(str(mv.debt_amount)), left_to_apply)
+            mv.paid_amount = Decimal(str(mv.paid_amount)) + take
+            mv.debt_amount = max(Decimal(str(mv.debt_amount)) - take, Decimal("0"))
+            left_to_apply -= take
 
     payment = Payment(
         client_id=debt.client_id,

@@ -33,11 +33,22 @@ export async function updateSplitRules(
     label: string
     percent: number
     is_active: boolean
+    sort_order?: number
   }>,
 ): Promise<FinanceSplitRule[]> {
   const rows = await apiRequest<ApiSplitRule[]>('/finance/split-rules', {
     method: 'PUT',
-    body: { rules },
+    body: {
+      rules: rules.map((r) => ({
+        category_key: r.category_key,
+        label: r.label,
+        category_label: r.label,
+        percent: r.percent,
+        percentage: r.percent,
+        is_active: r.is_active,
+        sort_order: r.sort_order,
+      })),
+    },
   })
   return rows.map(mapRule)
 }
